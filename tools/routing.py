@@ -11,7 +11,7 @@ import pickle
 import networkx as nx
 import numpy as np
 
-from core.config import GRAPH_CACHE, GRAPH_PATH, LOAD_K
+from core.config import GRAPH_CACHE, GRAPH_PATH, LOAD_K, IN_ZONE_PENALTY
 from core.geo import haversine_m, streets_along
 
 
@@ -108,7 +108,10 @@ class Router:
                 return None
             if step_free and d["steps"]:
                 return None
-            return d["length"] / speed * (1 + load.get((u, v), 0) / LOAD_K)
+            cost = d["length"] / speed * (1 + load.get((u, v), 0) / LOAD_K)
+            # w strefie, w której grupa stoi: każdy metr liczy się x5 → najkrótsza droga NA ZEWNĄTRZ,
+            # a nie spacer wzdłuż pożaru w stronę schronu
+            return cost * IN_ZONE_PENALTY if hz else cost
         return w
 
     def reachable(self, source: str, speed: float, step_free: bool, max_seconds: float,

@@ -159,11 +159,12 @@ def _street_index():
     return landmarks, 150       # tylko przybliżone środki ulic – większy promień
 
 
-def nearest_street(lat: float, lon: float) -> str | None:
-    index, max_m = _street_index()
-    best, best_d = None, max_m
+def nearest_street(lat: float, lon: float, max_m: float | None = None) -> str | None:
+    index, default_m = _street_index()
+    best, best_d = None, max_m or default_m
+    box = max(0.002, best_d / 111_000)
     for plat, plon, name in index:
-        if abs(plat - lat) > 0.002 or abs(plon - lon) > 0.003:
+        if abs(plat - lat) > box or abs(plon - lon) > box * 1.6:
             continue
         d = haversine_m(lat, lon, plat, plon)
         if d < best_d:

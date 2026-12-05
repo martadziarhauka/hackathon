@@ -45,6 +45,7 @@ MAX_TOOL_ROUNDS = 8                 # ile razy z rzędu agent może wywołać na
 WALK_SPEED_MPS = 1.3                # typowe tempo marszu
 REDUCED_SPEED_MPS = 0.7             # osoba starsza / na wózku / ranna
 LOAD_K = 300                        # ile osób na odcinku podwaja „koszt” przejścia (tłok)
+IN_ZONE_PENALTY = 3                # metr trasy wewnątrz strefy, w której grupa stoi, „kosztuje” x3 → szybciej na zewnątrz
 CRITICAL_RADIUS_M = 300             # schron bliżej infrastruktury krytycznej dostaje karę
 CRITICAL_PENALTY_MIN = 6            # kara w „minutach” dla takiego schronu
 CHEMICAL_UNDERGROUND_BAN_FACTOR = 3 # podziemia zakazane w promieniu (promień skażenia × ten współczynnik)

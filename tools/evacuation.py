@@ -357,7 +357,8 @@ def evacuate_group(location: str, people: int, needs: str = "", language: str = 
     lines = []
     for r in results:
         if r["decision"] == "shelter":
-            what = f"{kind_pl.get(kinds.get(r['shelter']), 'schron')} {r['shelter']}"
+            kind = kind_pl.get(kinds.get(r["shelter"]), "schron")
+            what = r["shelter"] if r["shelter"].lower().startswith(kind.split()[0]) else f"{kind} {r['shelter']}"
             lines.append(f"{r['people']} os. → {what}, ok. {max(1, round(r['walk_min'] or 1))} min marszu.")
         elif r["decision"] == "stay_sealed":
             lines.append(f"{r['people']} os. → zostają w budynku i uszczelniają pomieszczenie (skażenie w pobliżu).")

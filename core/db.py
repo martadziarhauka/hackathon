@@ -54,7 +54,7 @@ def _readable_name(name: str, lat: float, lon: float, used: dict) -> str:
     m = _NAMELESS.match(name or "")
     if m:
         try:
-            street = nearest_street(lat, lon)
+            street = nearest_street(lat, lon, max_m=150)   # garaż bywa w głębi kwartału
         except Exception:  # noqa: BLE001 – brak street_points.csv → zostaje nazwa z pliku
             street = None
         if street:

@@ -24,5 +24,11 @@ def request_approval(title: str, details: str) -> bool:
         return True
     if sys.stdin.isatty():
         print(f"\n=== {title} ===\n{details}\n", file=sys.stderr)
-        return input("Zatwierdzić? [t/n]: ").strip().lower() in ("t", "tak", "y", "yes")
+        while True:
+            ans = input("Zatwierdzić? [t = tak / n = nie]: ").strip().lower()
+            if ans in ("t", "tak", "y", "yes", "ok", "д", "да", "1"):
+                return True
+            if ans in ("n", "nie", "no", "н", "нет", "0"):
+                return False
+            print("Wpisz t (zatwierdź) albo n (odrzuć).", file=sys.stderr)
     return False

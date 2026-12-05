@@ -21,6 +21,7 @@ from audio.templates import ICONS  # noqa: E402
 from core.config import MAP_CENTER, MAP_ZOOM, OUTPUTS  # noqa: E402
 from core.db import ensure_db, get_conn  # noqa: E402
 from core.scenarios import HAZARDS, THREATS  # noqa: E402
+from tools.planner import shelter_problems  # noqa: E402
 
 st.set_page_config(page_title="Koordynator Ewakuacji", page_icon="🚨", layout="wide")
 ensure_db()
@@ -124,13 +125,18 @@ with left:
     for s in shelters:
         if s["type"] == "open_space":
             continue
-        quiet = s["kind"] == "parking" and s["occupancy"] == 0 and s["status"] == "open"
+        # te same reguły co planner: schron w strefie zagrożenia (z buforem) nie jest używany
+        blocked = [pr for pr in shelter_problems(s, {"people": 0}, alert["threat"], hazards,
+                                                 bool(alert["power_outage"]), check_capacity=False)
+                   if "stref" in pr]
+        quiet = s["kind"] == "parking" and s["occupancy"] == 0 and s["status"] == "open" and not blocked
         fill = s["occupancy"] / s["capacity"] if s["capacity"] else 1
-        col = "gray" if s["status"] == "closed" else "red" if fill >= 1 or s["status"] == "full" \
-            else "orange" if fill > 0.7 else "green"
+        col = "black" if blocked else "gray" if s["status"] == "closed" else \
+            "red" if fill >= 1 or s["status"] == "full" else "orange" if fill > 0.7 else "green"
         icon = "train" if s["kind"] == "metro" else "car" if s["kind"] == "parking" else "home"
         folium.Marker([s["lat"], s["lon"]], icon=folium.Icon(color=col, icon=icon, prefix="fa"),
                       tooltip=f"{s['name']} – {s['occupancy']}/{s['capacity']} ({s['status']})"
+                              + (f" – NIEUŻYWANY: {blocked[0]}" if blocked else "")
                               + (f" – zgłoszenie: {s['note']}" if s.get("note") else "")
                               + (" ♿" if s["step_free"] else "")
                               + (f" ⚠ blisko: {s['near_critical']}" if s["near_critical"] else "")
@@ -148,7 +154,7 @@ with left:
         folium.Marker([g["lat"], g["lon"]], tooltip=tip[:300],
                       icon=folium.DivIcon(html=f"<div style='font-size:22px'>{marker}</div>")).add_to(m)
     components.html(fig.render(), height=map_height + 10)
-    st.caption("Legenda: 🟢🚇 metro / 🚗 garaż podziemny (zielony – wolne miejsca, pomarańczowy – >70%, czerwony – pełny, szary – zamknięty) · "
+    st.caption("Legenda: 🟢🚇 metro / 🚗 garaż podziemny (zielony – wolne miejsca, pomarańczowy – >70%, czerwony – pełny, szary – zamknięty, czarny – w strefie zagrożenia, nieużywany) · "
                "kółko z liczbą – kilka wolnych garaży obok siebie (przybliż mapę) · 🔵📶 router sieci kryzysowej (szary – odcięty) · 👥 grupa ludzi · ♿ grupa z wózkiem · "
                "⚪ infrastruktura krytyczna (Sejm, KPRM, dworce, mosty) – unikamy schronów w promieniu 300 m · "
                "🔴 kółko – pożar/uderzenie, 🟣 – skażenie chemiczne · linia – trasa grupy · plama – tłok. "
