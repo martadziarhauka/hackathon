@@ -1,0 +1,98 @@
+"""
+Pętla agenta: lokalny model (Ollama) + wywoływanie narzędzi (tool calling).
+
+Agent.run_turn(tekst) → model decyduje, które narzędzia wywołać → wyniki wracają do modelu
+→ model odpowiada operatorowi. Każdy krok trafia do czarnej skrzynki.
+"""
+import json
+import re
+import uuid
+from typing import Callable
+
+from agent import blackbox
+from agent.prompts import SYSTEM_PROMPT
+from agent.tool_registry import SCHEMAS, call_tool
+from core.config import MAX_TOOL_ROUNDS, OLLAMA_MODEL, OLLAMA_OPTIONS
+
+Event = Callable[[str, dict], None]
+MAX_HISTORY = 40
+
+
+def _client():
+    import ollama
+    return ollama.Client()
+
+
+def _fallback_tool_calls(content: str) -> list[dict]:
+    """Niektóre modele zwracają wywołanie narzędzia jako tekst JSON – próbujemy je odczytać."""
+    calls = []
+    for block in re.findall(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", content or "", re.S) or \
+            re.findall(r"^\s*(\{\s*\"name\".*\})\s*$", content or "", re.S):
+        try:
+            obj = json.loads(block)
+            calls.append({"name": obj["name"], "arguments": obj.get("arguments") or obj.get("parameters") or {}})
+        except (json.JSONDecodeError, KeyError, TypeError):
+            continue
+    return calls
+
+
+def _compact(result: dict, limit: int = 3500) -> str:
+    text = json.dumps(result, ensure_ascii=False, default=str)
+    return text if len(text) <= limit else text[:limit] + "…(skrócono)"
+
+
+class Agent:
+    def __init__(self, session_id: str = "cli", model: str = OLLAMA_MODEL):
+        self.session_id = session_id
+        self.model = model
+        self.messages: list = [{"role": "system", "content": SYSTEM_PROMPT}]
+        self.cancelled = False
+
+    def _trim(self) -> None:
+        if len(self.messages) > MAX_HISTORY:
+            # zostawiamy prompt systemowy i najnowsze wiadomości, zaczynając od wiadomości operatora
+            tail = self.messages[-MAX_HISTORY:]
+            while tail and (tail[0].get("role") if isinstance(tail[0], dict) else tail[0].role) != "user":
+                tail = tail[1:]
+            self.messages = self.messages[:1] + tail
+
+    def run_turn(self, text: str, on_event: Event | None = None) -> str:
+        emit = on_event or (lambda kind, data: None)
+        self.cancelled = False
+        blackbox.log("operator", self.session_id, text=text)
+        self.messages.append({"role": "user", "content": text})
+        self._trim()
+        client = _client()
+
+        for _ in range(MAX_TOOL_ROUNDS):
+            if self.cancelled:
+                return "Przerwano."
+            resp = client.chat(model=self.model, messages=self.messages, tools=SCHEMAS,
+                               options={**OLLAMA_OPTIONS, "num_ctx": 8192})
+            msg = resp.message
+            calls = [{"name": c.function.name, "arguments": dict(c.function.arguments or {})}
+                     for c in (msg.tool_calls or [])]
+            if not calls:
+                calls = _fallback_tool_calls(msg.content)
+            if not calls:
+                answer = (msg.content or "").strip()
+                self.messages.append({"role": "assistant", "content": answer})
+                blackbox.log("agent_answer", self.session_id, text=answer)
+                emit("message", {"text": answer})
+                return answer
+
+            self.messages.append({"role": "assistant", "content": msg.content or "",
+                                  "tool_calls": [{"function": c} for c in calls]})
+            for c in calls:
+                call_id = f"call_{uuid.uuid4().hex[:8]}"
+                emit("tool_call", {"id": call_id, "name": c["name"], "arguments": c["arguments"]})
+                blackbox.log("tool_call", self.session_id, tool=c["name"], arguments=c["arguments"])
+                result = call_tool(c["name"], c["arguments"])
+                ok = "error" not in result
+                blackbox.log("tool_result", self.session_id, tool=c["name"], ok=ok, result=result)
+                emit("tool_result", {"id": call_id, "name": c["name"], "result": result, "ok": ok})
+                self.messages.append({"role": "tool", "content": _compact(result), "tool_name": c["name"]})
+
+        answer = "Przekroczono limit kroków – sprawdź stan (get_status) i spróbuj ponownie."
+        emit("message", {"text": answer})
+        return answer

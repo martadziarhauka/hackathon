@@ -1,0 +1,12 @@
+# agent
+ollama>=0.4
+networkx>=3.2
+numpy>=1.26
+pandas>=2.0
+# panel operatora (mapa)
+streamlit>=1.30
+folium>=0.15
+# tylko do jednorazowego pobrania danych z OpenStreetMap (scripts/download_map.py)
+osmnx>=2.0
+# opcjonalnie: lepszy głos offline (inaczej macOS `say`)
+# piper-tts

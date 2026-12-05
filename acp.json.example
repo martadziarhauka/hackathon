@@ -1,0 +1,9 @@
+{
+  "agent_servers": {
+    "Koordynator Ewakuacji": {
+      "command": "/Users/<użytkownik>/PycharmProjects/hackathon2026/.venv/bin/python",
+      "args": ["/Users/<użytkownik>/PycharmProjects/hackathon2026/main.py"],
+      "env": {"PYTHONUNBUFFERED": "1"}
+    }
+  }
+}

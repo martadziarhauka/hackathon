@@ -1,0 +1,67 @@
+"""
+Lokalny Koordynator Ewakuacji – punkt startowy.
+
+    python main.py            # serwer ACP po stdio (uruchamiany przez JetBrains IDE / Air)
+    python main.py --cli      # rozmowa z agentem w terminalu (do testów)
+    python main.py --init-db  # utworzenie bazy od zera (schrony, infrastruktura krytyczna)
+"""
+import argparse
+import os
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+os.chdir(ROOT)
+
+
+def run_acp() -> None:
+    protocol_out = sys.stdout
+    sys.stdout = sys.stderr                # żadne print() nie może zepsuć protokołu na stdout
+    from core.db import ensure_db
+    from tools.routing import get_router
+    from agent.acp_server import AcpServer
+    ensure_db()
+    get_router()                           # wczytanie grafu przy starcie, nie w trakcie alarmu
+    AcpServer(sys.stdin, protocol_out).serve()
+
+
+def run_cli() -> None:
+    from core.db import ensure_db
+    from tools.routing import get_router
+    from agent.llm import Agent
+    ensure_db()
+    print("Wczytuję graf ulic…")
+    get_router()
+    agent = Agent(session_id="cli")
+    print("Lokalny Koordynator Ewakuacji (CLI). Wpisz zgłoszenie, „exit” kończy.\n")
+
+    def on_event(kind, data):
+        if kind == "tool_call":
+            print(f"  → {data['name']}({data['arguments']})")
+        elif kind == "tool_result" and not data["ok"]:
+            print(f"  ✗ {data['result'].get('error')}")
+
+    while True:
+        try:
+            text = input("operator> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            break
+        if text.lower() in ("exit", "quit", "koniec"):
+            break
+        if text:
+            print("\n" + agent.run_turn(text, on_event) + "\n")
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--cli", action="store_true", help="tryb terminalowy")
+    p.add_argument("--init-db", action="store_true", help="utwórz bazę od zera")
+    a = p.parse_args()
+    if a.init_db:
+        from core.db import init_db
+        print(init_db())
+    elif a.cli:
+        run_cli()
+    else:
+        run_acp()

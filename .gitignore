@@ -3,6 +3,12 @@
 __pycache__/
 *.pyc
 *.db
+*.db-journal
 .DS_Store
 scripts/cache/
 cache/
+logs/
+outputs/
+data/map/graph_cache.pkl
+audio/voices/
+audio/*_synth.wav

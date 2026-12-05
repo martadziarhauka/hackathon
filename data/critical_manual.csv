@@ -1,0 +1,7 @@
+name,kind,lat,lon,source
+Sejm RP,government,52.2251,21.0281,"ręcznie, współrzędne przybliżone"
+Kancelaria Prezesa Rady Ministrów,government,52.2245,21.0247,"ręcznie, współrzędne przybliżone"
+Dworzec Warszawa Centralna,railway_station,52.2288,21.0030,"ręcznie, współrzędne przybliżone"
+Dworzec Warszawa Śródmieście,railway_station,52.2295,21.0055,"ręcznie, współrzędne przybliżone"
+Most Poniatowskiego,bridge,52.2337,21.0430,"ręcznie, współrzędne przybliżone"
+Most Łazienkowski,bridge,52.2160,21.0470,"ręcznie, współrzędne przybliżone"
