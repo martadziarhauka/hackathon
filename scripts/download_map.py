@@ -8,16 +8,16 @@ Tworzy:
 
 Źródło: © OpenStreetMap contributors (licencja ODbL)
 """
+import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import osmnx as ox
 import pandas as pd
 
-# Obszar: kampus PW / Pole Mokotowskie → Wisła (Powiśle)
-# (lewo, dół, prawo, góra) = (lon_min, lat_min, lon_max, lat_max)
-BBOX = (20.995, 52.212, 21.045, 52.236)
+from core.config import BBOX, DATA  # granice obszaru – zmieniać tylko w core/config.py
 
-DATA = Path(__file__).resolve().parent.parent / "data"
 (DATA / "map").mkdir(parents=True, exist_ok=True)
 
 

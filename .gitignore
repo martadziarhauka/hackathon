@@ -3,5 +3,6 @@
 __pycache__/
 *.pyc
 *.db
-.DS_Storescripts/cache/
+.DS_Store
+scripts/cache/
 cache/

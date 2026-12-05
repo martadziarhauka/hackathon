@@ -1,4 +1,6 @@
 name,type,lat,lon,capacity,source
+Centrum Nauki Kopernik,underground,52.239915,21.031788,800,OpenStreetMap
+Nowy Świat-Uniwersytet,underground,52.23682,21.016817,800,OpenStreetMap
 Rondo ONZ,underground,52.233073,20.998102,800,OpenStreetMap
 Politechnika,underground,52.218658,21.015303,800,OpenStreetMap
 Centrum,underground,52.231007,21.010186,800,OpenStreetMap
@@ -6,27 +8,38 @@ Centrum,underground,52.231007,21.010186,800,OpenStreetMap
 Pole Mokotowskie,open_space,52.211982,21.00083,403152,OpenStreetMap
 Park im. Marszałka Edwarda Rydza-Śmigłego,open_space,52.228888,21.0392,138165,OpenStreetMap
 Łazienki Królewskie,open_space,52.212577,21.03392,371653,OpenStreetMap
+Ogród Saski,open_space,52.240643,21.008649,77745,OpenStreetMap
 Park Ujazdowski,open_space,52.222209,21.025755,25645,OpenStreetMap
 Dolina Szwajcarska,open_space,52.222426,21.022268,4170,OpenStreetMap
 Park Świętokrzyski,open_space,52.233852,21.004756,18052,OpenStreetMap
+Skwer Tadeusza Kahla,open_space,52.238725,21.032666,15750,OpenStreetMap
+Park Kazimierzowski,open_space,52.241402,21.020731,21782,OpenStreetMap
 Park Wielkopolski,open_space,52.217877,20.994625,14660,OpenStreetMap
 Park na Książęcem,open_space,52.231698,21.028857,48428,OpenStreetMap
+Skwer Księdza Jana Twardowskiego,open_space,52.241836,21.016697,4554,OpenStreetMap
 Skwer Bohdana Wodiczko,open_space,52.235727,21.023507,6450,OpenStreetMap
 Park Tadeusza Mazowieckiego,open_space,52.222627,21.031668,25504,OpenStreetMap
 Skwer Mieczysława Fogga,open_space,52.213529,21.018961,2617,OpenStreetMap
 Skwer Oleandrów,open_space,52.215776,21.01928,3605,OpenStreetMap
+Park Mirowski,open_space,52.238299,20.999674,18680,OpenStreetMap
 Skwer Jerzego Janickiego,open_space,52.230086,21.033638,4097,OpenStreetMap
 Park Janiny Porazińskiej,open_space,52.232271,21.033514,21369,OpenStreetMap
+Park Odkrywców,open_space,52.241277,21.030107,3153,OpenStreetMap
 Skwer Alfonsa Grotowskiego,open_space,52.224458,20.996355,8222,OpenStreetMap
 Park Jazdów,open_space,52.219139,21.029296,23306,OpenStreetMap
 Park Agrykola,open_space,52.219483,21.032298,22965,OpenStreetMap
 Park Karola Beyera,open_space,52.2343,21.027512,14822,OpenStreetMap
 Skwer Anki Kowalskiej,open_space,52.234638,21.024983,4465,OpenStreetMap
+Ogród Zamoyskich,open_space,52.24218,21.005823,5780,OpenStreetMap
 Krajobrazy biocenotyczne,open_space,52.213423,21.000951,9813,OpenStreetMap
 Park Belwederski,open_space,52.212267,21.027505,5875,OpenStreetMap
+Park przy Porcie Czerniakowskim - Zakątek Nurogęsi,open_space,52.219843,21.046145,6676,OpenStreetMap
+Plac Piłsudskiego,open_space,52.241151,21.012552,7676,OpenStreetMap
 Plac Konstytucji,open_space,52.222355,21.016193,13420,OpenStreetMap
 Plac Grzybowski,open_space,52.236148,21.003413,7589,OpenStreetMap
+Plac Małachowskiego,open_space,52.238997,21.01205,7229,OpenStreetMap
 Skwer Batalionu AK „Miłosz”,open_space,52.227498,21.02652,2317,OpenStreetMap
+Plac Jana Henryka Dąbrowskiego,open_space,52.237098,21.00935,3002,OpenStreetMap
 Plac Defilad,open_space,52.231761,21.005813,29610,OpenStreetMap
 Skwer Wolnego Słowa,open_space,52.230564,21.020008,1756,OpenStreetMap
 Rynek Solecki,open_space,52.231845,21.039767,1093,OpenStreetMap
@@ -37,7 +50,10 @@ Plac Trzech Krzyży,open_space,52.228709,21.022543,14274,OpenStreetMap
 Plac Na Rozdrożu,open_space,52.219331,21.024625,15153,OpenStreetMap
 Plac Unii Lubelskiej,open_space,52.213577,21.02167,5417,OpenStreetMap
 Plac Powstańców Warszawy,open_space,52.234782,21.013698,9076,OpenStreetMap
+Plac Żelaznej Bramy,open_space,52.239684,21.002752,6692,OpenStreetMap
 Plac Sokratesa Starynkiewicza,open_space,52.225731,20.996027,3216,OpenStreetMap
+Plac Wielopole,open_space,52.239306,21.000758,1824,OpenStreetMap
 Plac Pięciu Rogów,open_space,52.232416,21.015232,1502,OpenStreetMap
+Plac Bankowy,open_space,52.243111,21.002455,12530,OpenStreetMap
 Plac Zofii Wóycickiej,open_space,52.235904,21.03127,1413,OpenStreetMap
 Plac Centralny,open_space,52.232147,21.007919,10216,OpenStreetMap
