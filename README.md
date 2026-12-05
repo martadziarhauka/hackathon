@@ -42,6 +42,20 @@ streamlit run ui/dashboard.py
 ```
 Mapa schronów (kolor = zapełnienie), strefy zagrożenia, trasy grup, mapa cieplna tłoku, komunikat z piktogramami, rejestr rodzin, wyniki symulacji, czarna skrzynka.
 
+### Osobista instrukcja w telefonie („Moja instrukcja”)
+Mieszkańcy rejestrują się **przed kryzysem** (miejsce, liczba osób, potrzeby: wózek, senior, dzieci) – strona **„Rejestracja”** w panelu. Po ogłoszeniu alarmu (`set_threat`) agent **sam** wyznacza każdemu osobistą instrukcję, a mieszkaniec widzi ją w telefonie na stronie **„Moja instrukcja”** (kod z rejestracji, np. `PW01`). Gdy sytuacja się zmienia (pożar, skażenie, zamknięty schron), instrukcja aktualizuje się sama.
+
+Telefon łączy się z laptopem sztabu przez **lokalną sieć Wi-Fi bez internetu** – adres „Network URL” wypisuje `streamlit run ui/dashboard.py` (np. `http://192.168.1.20:8501/Moja_instrukcja?kod=PW01`). Demo: 10 przykładowych mieszkańców w `data/residents_demo.csv`.
+
+### Sieć kryzysowa: routery Wi-Fi i kwoty miejsc
+Telefony mieszkańców łączą się automatycznie z najbliższym routerem „sieci kryzysowej” (Wi-Fi bez internetu, zapisanej przy rejestracji) – po routerze agent wie, gdzie człowiek jest **teraz** (`data/routers.csv`).
+- **Routery nie podejmują decyzji** – decyduje jeden agent ze wspólną bazą, który od razu **rezerwuje miejsca** w schronach.
+- Przy ogłoszeniu alarmu sztab dzieli wolne miejsca na **kwoty** dla routerów (`QUOTA_SHARE` w `core/config.py`), reszta zostaje w puli sztabu.
+- **Router odcięty od sztabu** kieruje ludzi tylko w ramach własnej kwoty → schron nie może się przepełnić. Po odzyskaniu łączności przydziały offline są synchronizowane.
+- Router z łącznością może pożyczać miejsca z puli i z kwot innych routerów online.
+- Zasada: **zajęte miejsca + niewykorzystane kwoty ≤ pojemność schronu** (sprawdzana w panelu, zakładka „Sieć i kwoty miejsc”).
+- Narzędzia agenta: `set_router_online`, `router_status`. W panelu: przełączniki routerów w bocznym menu.
+
 ### Demo
 ```bash
 python scripts/run_demo.py              # 16 chaotycznych zgłoszeń przez agenta (Ollama)
@@ -77,7 +91,7 @@ operator (IDE / Air)  ──ACP stdio──►  agent/acp_server.py
 ### Narzędzia agenta (`tools/contracts.py`)
 | Narzędzie | Co robi |
 |---|---|
-| `set_threat` | ogłasza alarm i rodzaj ataku z oficjalnego ostrzeżenia: rakieta balistyczna / manewrująca / drony; brak prądu |
+| `set_threat` | ogłasza alarm i rodzaj ataku z oficjalnego ostrzeżenia: rakieta balistyczna / manewrująca / drony; brak prądu; **automatycznie wyznacza instrukcje dla zarejestrowanych mieszkańców** |
 | `add_hazard` | strefa po uderzeniu: miejsce uderzenia, pożar, zawalony budynek, niewybuch, **skażenie chemiczne**; automatycznie przekierowuje grupy |
 | `report_shelter_status` | schron otwarty / zamknięty / pełny; przekierowuje grupy |
 | `report_group` | grupa ludzi (miejsce, liczba, potrzeby: wózek, seniorzy…) |
@@ -114,7 +128,7 @@ operator (IDE / Air)  ──ACP stdio──►  agent/acp_server.py
 | Infrastruktura krytyczna | OpenStreetMap + lista ręczna (współrzędne przybliżone) | `data/critical_osm.csv`, `data/critical_manual.csv` |
 | Nazwy ulic (wyszukiwanie miejsc, opis trasy) | OpenStreetMap + lista ręczna (przybliżona) | `data/street_points.csv`, `data/landmarks.csv` |
 | Zasady postępowania | PSP, „Alarmowanie i reagowanie w sytuacji zagrożenia z powietrza”, materiał edukacyjny v1 (17.09.2026) – https://www.gov.pl/attachment/00a840e8-3a2c-4c51-89c7-a92aff6bf04b ; „Poradnik bezpieczeństwa” (MON, MSWiA, RCB, 2025) – https://www.gov.pl/attachment/7e0e1e44-4599-429d-8282-c6d42fba6e95 | `data/procedures/*.md` |
-| Sygnały alarmowe | Warszawa Chroni (warszawa19115.pl) – plik wrzucić jako `audio/siren_alarm.mp3`; bez pliku generowana jest syrena zastępcza | `audio/` |
+| Sygnały alarmowe (ogłoszenie i odwołanie alarmu) | MSWiA, „Alarmowanie i ostrzeganie”, pliki dźwiękowe – https://gov.pl/web/mswia/alarmowanie-i-ostrzeganie ; bez plików generowana jest syrena zastępcza | `audio/siren_alarm.wav`, `audio/siren_all_clear.wav` |
 | Scenariusz demo | syntetyczny, 16 zgłoszeń (duplikaty, plotki, szum, fałszywy alarm) | `data/scenarios/atak_demo.json` |
 
 ### Źródła danych (Osoba 1)
@@ -154,6 +168,8 @@ Schron ul. Przykładowa 5,underground,schron,52.2200,21.0300,150,0,0,mapa PSP �
 | samokontrola + czarna skrzynka | |
 | odwołanie alarmu i wyjście falami | |
 | łączenie rodzin, dzieci bez opiekuna | |
+| sieć routerów Wi-Fi z kwotami miejsc i synchronizacją offline | |
+| osobista instrukcja w telefonie dla zarejestrowanych mieszkańców | |
 | symulacja „przed i po”, panel z mapą | |
 
 ## Struktura

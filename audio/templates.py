@@ -19,7 +19,9 @@ ICONS = {
 
 T = {
     "pl": {
-        "alarm": "Alarm! Sektor {sector}.",
+        "alarm": "Alarm! Sektor {sector}, {location}.",
+        "who_all": "Dla wszystkich osób w tym miejscu.",
+        "who_step_free": "Dla osób na wózkach i z ograniczoną mobilnością.",
         "take": "Zabierz: {what}.",
         "go_streets": "Idź: {streets}.",
         "go_plain": "Idź pieszo najkrótszą bezpieczną drogą.",
@@ -32,7 +34,9 @@ T = {
         "what": "dokumenty, leki, telefon",
     },
     "en": {
-        "alarm": "Air raid alert! Sector {sector}.",
+        "alarm": "Air raid alert! Sector {sector}, {location}.",
+        "who_all": "For everyone at this location.",
+        "who_step_free": "For wheelchair users and people with limited mobility.",
         "take": "Take: {what}.",
         "go_streets": "Walk via: {streets}.",
         "go_plain": "Walk by the shortest safe route.",
@@ -45,7 +49,9 @@ T = {
         "what": "documents, medicines, phone",
     },
     "uk": {
-        "alarm": "Повітряна тривога! Сектор {sector}.",
+        "alarm": "Повітряна тривога! Сектор {sector}, {location}.",
+        "who_all": "Для всіх людей у цьому місці.",
+        "who_step_free": "Для людей на візках і з обмеженою мобільністю.",
         "take": "Візьміть: {what}.",
         "go_streets": "Ідіть: {streets}.",
         "go_plain": "Ідіть пішки найкоротшим безпечним шляхом.",
@@ -120,7 +126,8 @@ def build_message(group: dict, shelter: dict | None, hazards: list[dict], lang: 
         steps = [{"icon": s["icon"], "text": tr(s["text"], lang)} for s in base["steps"]]
         kind = "chemical" if decision == "stay_sealed" else "stay"
 
-    header = t["alarm"].format(sector=group.get("sector") or "-")
+    who = t["who_step_free"] if group.get("step_free") else t["who_all"]
+    header = t["alarm"].format(sector=group.get("sector") or "-", location=group.get("location") or "-") + " " + who
     spoken = header + " " + " ".join(f"{t['step'].format(n=i + 1)}: {s['text']}" for i, s in enumerate(steps))
     return {"kind": kind, "header": header, "steps": steps, "text": spoken, "language": lang}
 

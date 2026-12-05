@@ -5,7 +5,8 @@ Komunikat jest nadawany dopiero po pozytywnej samokontroli i zatwierdzeniu przez
 import json
 
 from audio.templates import build_message, write_visual
-from audio.tts import engine, play_siren, speak
+from audio.tts import engine, speak
+from core.config import SPEAK_REPEAT
 from core.db import ensure_db, get_conn
 from core.runtime import request_approval
 from core.scenarios import CHEMICAL_SEALED, STAY_IN_PLACE, WHAT_TO_TAKE, cite
@@ -92,8 +93,7 @@ def broadcast_alert(group_id: int, language: str = "pl") -> dict:
                             json.dumps(msg["steps"], ensure_ascii=False), json.dumps(sources, ensure_ascii=False)))
         bid = cur.lastrowid
     visual = write_visual(bid, msg, sources)
-    play_siren("alarm")
-    speak(msg["text"], language, repeat=2)
+    speak(msg["text"], language, repeat=SPEAK_REPEAT)   # syrena gra raz – przy ogłoszeniu alarmu
     return {"sent": True, "broadcast_id": bid, "header": msg["header"],
             "steps": [s["text"] for s in msg["steps"]], "self_check": "OK",
             "visual_screen": visual, "voice": engine(), "source": sources}

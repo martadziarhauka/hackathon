@@ -15,7 +15,7 @@ def log(kind: str, session: str = "-", **data) -> None:
     LOGS.mkdir(parents=True, exist_ok=True)
     entry = {"time": datetime.now().isoformat(timespec="seconds"), "session": session, "kind": kind, **data}
     line = json.dumps(entry, ensure_ascii=False, default=str)
-    with _lock, open(LOGS / "blackbox.jsonl", "a", encoding="utf-8") as f:
+    with _lock, open(LOGS / "blackbox.jsonl", "a", encoding="utf-8", errors="replace") as f:
         f.write(line + "\n")
 
 

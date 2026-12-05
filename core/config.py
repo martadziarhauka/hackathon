@@ -43,4 +43,12 @@ LOAD_K = 300                        # ile osób na odcinku podwaja „koszt” p
 CRITICAL_RADIUS_M = 300             # schron bliżej infrastruktury krytycznej dostaje karę
 CRITICAL_PENALTY_MIN = 6            # kara w „minutach” dla takiego schronu
 CHEMICAL_UNDERGROUND_BAN_FACTOR = 3 # podziemia zakazane w promieniu (promień skażenia × ten współczynnik)
+QUOTA_SHARE = 0.7                   # jaka część wolnych miejsc idzie na kwoty routerów (reszta – sztab)
 RELEASE_WAVE_MIN = 3                # odstęp między falami wychodzenia po odwołaniu alarmu
+
+# Dźwięk: ile sekund syreny odtworzyć przed komunikatem głosowym (oficjalny sygnał trwa 3 min).
+# Alarm musi grać min. ~12 s, żeby było słychać modulację (wzrost i spadek tonu) –
+# początek obu sygnałów brzmi tak samo.
+SIREN_SECONDS = {"alarm": 15, "all_clear": 8}
+# Ile razy powtórzyć komunikat głosowy (w prawdziwym systemie 2–3, na demo 1)
+SPEAK_REPEAT = 1

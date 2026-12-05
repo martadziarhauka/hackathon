@@ -102,6 +102,49 @@ def mark_near_critical(conn: sqlite3.Connection) -> int:
     return marked
 
 
+def load_routers(conn: sqlite3.Connection) -> int:
+    """Routery sieci kryzysowej: data/routers.csv (id, name, lat, lon)."""
+    path = DATA / "routers.csv"
+    if not path.exists():
+        return 0
+    count = 0
+    with open(path, encoding="utf-8") as f:
+        for row in csv.DictReader(f):
+            conn.execute("INSERT INTO routers (id, name, lat, lon) VALUES (?, ?, ?, ?)",
+                         (row["id"].upper(), row["name"], float(row["lat"]), float(row["lon"])))
+            count += 1
+    return count
+
+
+def nearest_router(conn: sqlite3.Connection, lat: float, lon: float, max_m: float = 400) -> str | None:
+    best, best_d = None, max_m
+    for r in conn.execute("SELECT id, lat, lon FROM routers"):
+        d = haversine_m(lat, lon, r["lat"], r["lon"])
+        if d <= best_d:
+            best, best_d = r["id"], d
+    return best
+
+
+def load_residents(conn: sqlite3.Connection) -> int:
+    """Ładuje mieszkańców zarejestrowanych wcześniej: data/residents_*.csv (code, name, location, people, needs)."""
+    from core.geo import geocode
+    count = 0
+    for path in sorted(DATA.glob("residents_*.csv")):
+        with open(path, encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                try:
+                    place = geocode(row["location"])
+                except ValueError:
+                    continue
+                conn.execute("""INSERT INTO residents (code, name, location, lat, lon, people, needs, router_id)
+                                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                             (row["code"].upper(), row["name"], place["matched"], place["lat"], place["lon"],
+                              _int(row.get("people"), 1), row.get("needs") or None,
+                              nearest_router(conn, place["lat"], place["lon"])))
+                count += 1
+    return count
+
+
 def init_db(reset: bool = True) -> dict:
     """Tworzy bazę według schema.sql i ładuje dane z katalogu data/."""
     if reset:
@@ -115,20 +158,46 @@ def init_db(reset: bool = True) -> dict:
         n_sh = load_shelters(conn)
         n_cr = load_critical(conn)
         n_near = mark_near_critical(conn)
-    return {"shelters": n_sh, "critical_sites": n_cr, "near_critical": n_near}
+        n_rt = load_routers(conn)
+        n_res = load_residents(conn)
+    return {"shelters": n_sh, "critical_sites": n_cr, "near_critical": n_near, "residents": n_res,
+            "routers": n_rt}
+
+
+_MIGRATIONS = {  # kolumny dodane w nowszych wersjach – dopisywane do starej bazy
+    "groups": {"router_id": "TEXT", "synced": "INTEGER NOT NULL DEFAULT 1"},
+    "residents": {"router_id": "TEXT"},
+}
+_checked = False
 
 
 def ensure_db() -> None:
-    """Tworzy bazę, jeśli jeszcze nie istnieje (wywoływane przy starcie agenta)."""
+    """Tworzy bazę, jeśli nie istnieje; starszą bazę uzupełnia o nowe tabele i kolumny."""
+    global _checked
     if not DB_PATH.exists():
         init_db()
+        _checked = True
+        return
+    if _checked:
+        return
+    with get_conn() as conn:
+        conn.executescript(SCHEMA.read_text(encoding="utf-8"))      # CREATE TABLE IF NOT EXISTS
+        for table, cols in _MIGRATIONS.items():
+            have = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}
+            for col, decl in cols.items():
+                if col not in have:
+                    conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+        if not conn.execute("SELECT 1 FROM routers LIMIT 1").fetchone():
+            load_routers(conn)
+    _checked = True
 
 
 if __name__ == "__main__":
     stats = init_db()
     print(f"Baza gotowa: {DB_PATH}")
     print(f"  schrony: {stats['shelters']}, infrastruktura krytyczna: {stats['critical_sites']}, "
-          f"schrony w pobliżu infrastruktury krytycznej: {stats['near_critical']}")
+          f"schrony w pobliżu infrastruktury krytycznej: {stats['near_critical']}, "
+          f"zarejestrowani mieszkańcy: {stats['residents']}, routery: {stats['routers']}")
     with get_conn() as conn:
         for r in conn.execute("SELECT type, kind, COUNT(*) n, SUM(capacity) cap "
                               "FROM shelters GROUP BY type, kind ORDER BY type"):

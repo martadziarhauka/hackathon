@@ -36,6 +36,46 @@ def _fallback_tool_calls(content: str) -> list[dict]:
     return calls
 
 
+_THREAT_WORDS = [("balistyczn", "ballistic"), ("manewruj", "cruise"), ("dron", "drone")]
+
+
+def _safety_net(text: str, already_called: set) -> list[dict]:
+    """Reguła awaryjna: jeśli model nie wywołał żadnego narzędzia, a wiadomość to oficjalny alarm
+    albo jego odwołanie – wywołujemy właściwe narzędzie sami (zapisywane w czarnej skrzynce)."""
+    t = text.lower()
+    official = any(k in t for k in ("alert rcb", "rso", "ogłaszam alarm", "oglaszam alarm", "komunikat służb"))
+    if not official:
+        return []
+    if "odwoł" in t or "odwol" in t:
+        return [] if "all_clear" in already_called else [{"name": "all_clear", "arguments": {}}]
+    for word, threat in _THREAT_WORDS:
+        if word in t and "set_threat" not in already_called:
+            return [{"name": "set_threat",
+                     "arguments": {"threat": threat, "power_outage": "prąd" in t or "blackout" in t}}]
+    return []
+
+
+def _text_calls(content: str) -> list[dict]:
+    """Model czasem pisze wywołanie jako tekst: nazwa(arg="x", n=5). Odczytujemy je bezpiecznie
+    (tylko znane narzędzia, tylko stałe wartości – bez wykonywania kodu)."""
+    import ast
+    from agent.tool_registry import BY_NAME
+    calls = []
+    for name, args in re.findall(r"\b([a-z_]+)\(([^()]*)\)", content or ""):
+        if name not in BY_NAME:
+            continue
+        try:
+            node = ast.parse(f"f({args})", mode="eval").body
+            kwargs = {k.arg: ast.literal_eval(k.value) for k in node.keywords if k.arg}
+        except (SyntaxError, ValueError):
+            continue
+        if name == "report_group":                  # łańcuch report → assign → broadcast = evacuate_group
+            name = "evacuate_group"
+        calls.append({"name": name, "arguments": kwargs})
+        break                                       # jedno na rundę – wynik wraca do modelu
+    return calls
+
+
 def _compact(result: dict, limit: int = 3500) -> str:
     text = json.dumps(result, ensure_ascii=False, default=str)
     return text if len(text) <= limit else text[:limit] + "…(skrócono)"
@@ -63,6 +103,7 @@ class Agent:
         self.messages.append({"role": "user", "content": text})
         self._trim()
         client = _client()
+        called: set = set()
 
         for _ in range(MAX_TOOL_ROUNDS):
             if self.cancelled:
@@ -75,6 +116,16 @@ class Agent:
             if not calls:
                 calls = _fallback_tool_calls(msg.content)
             if not calls:
+                calls = _text_calls(msg.content)
+                if calls:
+                    blackbox.log("text_call_parsed", self.session_id, tool=calls[0]["name"],
+                                 note="model zapisał wywołanie jako tekst")
+            if not calls and not called:
+                calls = _safety_net(text, called)
+                if calls:
+                    blackbox.log("safety_net", self.session_id, tool=calls[0]["name"],
+                                 note="model nie wywołał narzędzia przy oficjalnym komunikacie")
+            if not calls:
                 answer = (msg.content or "").strip()
                 self.messages.append({"role": "assistant", "content": answer})
                 blackbox.log("agent_answer", self.session_id, text=answer)
@@ -84,6 +135,7 @@ class Agent:
             self.messages.append({"role": "assistant", "content": msg.content or "",
                                   "tool_calls": [{"function": c} for c in calls]})
             for c in calls:
+                called.add(c["name"])
                 call_id = f"call_{uuid.uuid4().hex[:8]}"
                 emit("tool_call", {"id": call_id, "name": c["name"], "arguments": c["arguments"]})
                 blackbox.log("tool_call", self.session_id, tool=c["name"], arguments=c["arguments"])

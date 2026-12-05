@@ -45,6 +45,8 @@ def run_cli() -> None:
     while True:
         try:
             text = input("operator> ").strip()
+            # wklejony tekst bywa źle zdekodowany (np. polskie znaki) – naprawiamy zamiast przerywać
+            text = text.encode("utf-8", "surrogateescape").decode("utf-8", "replace")
         except (EOFError, KeyboardInterrupt):
             break
         if text.lower() in ("exit", "quit", "koniec"):

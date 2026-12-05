@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import folium  # noqa: E402
 import streamlit as st  # noqa: E402
 import streamlit.components.v1 as components  # noqa: E402
-from folium.plugins import HeatMap  # noqa: E402
+from folium.plugins import Fullscreen, HeatMap  # noqa: E402
 
 from agent.blackbox import tail  # noqa: E402
 from audio.templates import ICONS  # noqa: E402
@@ -47,6 +47,8 @@ hazards = q("SELECT * FROM hazards WHERE active = 1")
 groups = q("SELECT * FROM groups")
 critical = q("SELECT * FROM critical_sites")
 broadcasts = q("SELECT * FROM broadcasts ORDER BY id DESC LIMIT 20")
+routers = q("""SELECT r.*, COALESCE(SUM(qu.quota), 0) quota, COALESCE(SUM(qu.used), 0) used
+               FROM routers r LEFT JOIN quotas qu ON qu.router_id = r.id GROUP BY r.id ORDER BY r.name""")
 
 # ── Nagłówek ──────────────────────────────────────────────────────────────
 label, color = PHASE.get(alert["phase"], PHASE["none"])
@@ -65,11 +67,33 @@ c3.metric("Aktywne strefy zagrożenia", len(hazards))
 full = sum(1 for s in shelters if s["type"] != "open_space" and (s["status"] != "open" or s["occupancy"] >= s["capacity"]))
 c4.metric("Schrony pełne / zamknięte", full)
 
-left, right = st.columns([3, 2])
+# ── Ustawienia widoku ─────────────────────────────────────────────────────
+st.sidebar.header("Widok")
+map_height = st.sidebar.slider("Wysokość mapy [px]", 400, 1400, 800, 50)
+side_by_side = st.sidebar.checkbox("Komunikat obok mapy", value=False)
+if st.sidebar.button("🔄 Odśwież teraz"):
+    st.rerun()
+
+st.sidebar.header("Sieć kryzysowa (routery)")
+st.sidebar.caption("Wyłącz łączność routera, żeby pokazać pracę na kwocie miejsc bez sztabu.")
+for rt in routers:
+    on = st.sidebar.toggle(f"📶 {rt['name']}", value=bool(rt["online"]), key=f"rt_{rt['id']}")
+    if on != bool(rt["online"]):
+        from tools.network import set_router_online
+        set_router_online(rt["id"], on)
+        st.rerun()
+
+if side_by_side:
+    left, right = st.columns([3, 2])
+else:
+    left, right = st.container(), st.container()
 
 # ── Mapa ──────────────────────────────────────────────────────────────────
 with left:
-    m = folium.Map(location=MAP_CENTER, zoom_start=MAP_ZOOM, tiles="OpenStreetMap")
+    fig = folium.Figure(width="100%", height=f"{map_height}px")
+    m = folium.Map(location=MAP_CENTER, zoom_start=MAP_ZOOM, tiles="OpenStreetMap",
+                   width="100%", height="100%").add_to(fig)
+    Fullscreen(position="topright", title="Pełny ekran", title_cancel="Zamknij").add_to(m)
     # obciążenie ulic (mapa cieplna tłoku)
     r = router()
     heat = []
@@ -85,6 +109,11 @@ with left:
         folium.Circle([h["lat"], h["lon"]], radius=h["radius_m"], color=HAZARD_COLORS.get(h["type"], "red"),
                       fill=True, fill_opacity=0.35,
                       tooltip=f"{HAZARDS[h['type']]['label']}: {h['location']}").add_to(m)
+    for rt in routers:
+        folium.Marker([rt["lat"], rt["lon"]],
+                      icon=folium.Icon(color="darkblue" if rt["online"] else "lightgray", icon="wifi", prefix="fa"),
+                      tooltip=f"Router {rt['name']} – {'łączność ze sztabem' if rt['online'] else 'ODCIĘTY'} – "
+                              f"kwota {rt['used']}/{rt['quota']}").add_to(m)
     for c in critical:
         folium.CircleMarker([c["lat"], c["lon"]], radius=6, color="#555", fill=True,
                             tooltip=f"Infrastruktura krytyczna: {c['name']}").add_to(m)
@@ -97,6 +126,7 @@ with left:
         icon = "train" if s["kind"] == "metro" else "car" if s["kind"] == "parking" else "home"
         folium.Marker([s["lat"], s["lon"]], icon=folium.Icon(color=col, icon=icon, prefix="fa"),
                       tooltip=f"{s['name']} – {s['occupancy']}/{s['capacity']} ({s['status']})"
+                              + (f" – zgłoszenie: {s['note']}" if s.get("note") else "")
                               + (" ♿" if s["step_free"] else "")
                               + (f" ⚠ blisko: {s['near_critical']}" if s["near_critical"] else "")).add_to(m)
     palette = ["#1d3557", "#2a9d8f", "#e76f51", "#6a4c93", "#0077b6", "#f77f00", "#386641"]
@@ -111,7 +141,7 @@ with left:
         tip = f"Grupa {g['id']} ({g['people']} os.) – {g['decision']}: {g['reason'] or ''}"
         folium.Marker([g["lat"], g["lon"]], tooltip=tip[:300],
                       icon=folium.DivIcon(html=f"<div style='font-size:22px'>{marker}</div>")).add_to(m)
-    components.html(m._repr_html_(), height=620)
+    components.html(fig.render(), height=map_height + 10)
 
 # ── Komunikaty wizualne (dla osób niesłyszących) ─────────────────────────
 with right:
@@ -143,7 +173,8 @@ with right:
         st.write(f"**#{b['id']}** {b['created_at'][11:16]} · {b['sector']} · {b['kind']} – {b['text'][:110]}…")
 
 # ── Rodziny, symulacja, czarna skrzynka ───────────────────────────────────
-t1, t2, t3, t4 = st.tabs(["Schrony", "Rodziny", "Symulacja „przed i po”", "Czarna skrzynka"])
+t1, t2, t5, t6, t3, t4 = st.tabs(["Schrony", "Rodziny", "Mieszkańcy (instrukcje w telefonach)",
+                                  "Sieć i kwoty miejsc", "Symulacja „przed i po”", "Czarna skrzynka"])
 with t1:
     st.dataframe([{"schron": s["name"], "rodzaj": s["kind"], "zapełnienie": f"{s['occupancy']}/{s['capacity']}",
                    "status": s["status"], "bez schodów": "tak" if s["step_free"] else "nie",
@@ -158,6 +189,28 @@ with t2:
     people = q("SELECT p.name, p.age, s.name AS schron, p.condition FROM people p "
                "LEFT JOIN shelters s ON s.id = p.shelter_id ORDER BY p.id DESC")
     st.dataframe(people, use_container_width=True)
+with t5:
+    st.caption("Mieszkańcy zarejestrowani przed kryzysem – po ogłoszeniu alarmu agent sam wyznaczył każdemu "
+               "osobistą instrukcję (strona „Moja instrukcja” w telefonie, przez lokalną sieć Wi-Fi).")
+    st.dataframe(q("""SELECT r.code AS kod, r.name AS mieszkaniec, r.location AS miejsce, r.people AS osoby,
+                             r.needs AS potrzeby, g.decision AS decyzja, s.name AS schron, g.walk_min AS minut
+                      FROM residents r LEFT JOIN groups g ON g.id = r.group_id
+                      LEFT JOIN shelters s ON s.id = g.shelter_id ORDER BY r.id"""), use_container_width=True)
+with t6:
+    st.caption("Każdy router dostaje kwotę miejsc w pobliskich schronach. Niezużyta kwota jest zarezerwowana, "
+               "więc router odcięty od sztabu może dalej kierować ludzi – bez ryzyka przepełnienia. "
+               "Zasada: zajęte miejsca + niewykorzystane kwoty ≤ pojemność.")
+    st.dataframe([{"router": r["name"], "łączność": "🟢" if r["online"] else "🔴 odcięty",
+                   "kwota": r["quota"], "wykorzystano": r["used"],
+                   "ostatnia synchronizacja": r["last_sync"] or "-"} for r in routers], use_container_width=True)
+    st.dataframe(q("""SELECT r.name AS router, s.name AS schron, qu.quota AS kwota, qu.used AS wykorzystano
+                      FROM quotas qu JOIN routers r ON r.id = qu.router_id JOIN shelters s ON s.id = qu.shelter_id
+                      ORDER BY r.name, s.name"""), use_container_width=True)
+    check = q("""SELECT s.name, s.capacity, s.occupancy,
+                        COALESCE((SELECT SUM(quota - used) FROM quotas qq WHERE qq.shelter_id = s.id), 0) AS reserved
+                 FROM shelters s WHERE s.type != 'open_space'""")
+    ok = all(c["occupancy"] + c["reserved"] <= c["capacity"] for c in check)
+    (st.success if ok else st.error)("Zasada bez przepełnień: " + ("spełniona ✅" if ok else "NARUSZONA ❌"))
 with t3:
     sim = OUTPUTS / "simulation.json"
     if sim.exists():
@@ -179,6 +232,6 @@ with t4:
         st.text(f"{e['time'][11:]} {e['kind']:<13} {json.dumps({k: v for k, v in e.items() if k not in ('time', 'kind', 'session')}, ensure_ascii=False)[:220]}")
 
 # ── Automatyczne odświeżanie ──────────────────────────────────────────────
-if st.sidebar.checkbox("Odświeżaj co 5 s", value=True):
-    time.sleep(5)
+if st.sidebar.checkbox("Odświeżaj automatycznie co 10 s (resetuje powiększenie mapy)", value=False):
+    time.sleep(10)
     st.rerun()

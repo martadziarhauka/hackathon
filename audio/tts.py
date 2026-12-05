@@ -20,7 +20,7 @@ import threading
 import wave
 from pathlib import Path
 
-from core.config import AUDIO
+from core.config import AUDIO, SIREN_SECONDS
 
 VOICES = AUDIO / "voices"
 SAY_VOICES = {"pl": "Zosia", "en": "Samantha", "uk": "Lesya"}
@@ -38,11 +38,36 @@ def _player() -> list[str] | None:
     return None
 
 
-def _run(cmd: list[str], stdin: bytes | None = None) -> None:
+_procs: list[subprocess.Popen] = []
+
+
+def _run(cmd: list[str], stdin: bytes | None = None, max_seconds: float = 120) -> None:
+    """Uruchamia odtwarzacz i czeka najwyżej max_seconds (potem go zatrzymuje)."""
     try:
-        subprocess.run(cmd, input=stdin, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=120)
-    except (OSError, subprocess.TimeoutExpired):
-        pass
+        p = subprocess.Popen(cmd, stdin=subprocess.PIPE if stdin else None,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except OSError:
+        return
+    _procs.append(p)
+    try:
+        if stdin:
+            p.communicate(stdin, timeout=max_seconds)
+        else:
+            p.wait(timeout=max_seconds)
+    except subprocess.TimeoutExpired:
+        p.kill()
+    finally:
+        if p in _procs:
+            _procs.remove(p)
+
+
+def stop_audio() -> None:
+    """Natychmiast zatrzymuje syrenę i komunikat głosowy."""
+    for p in list(_procs):
+        try:
+            p.kill()
+        except OSError:
+            pass
 
 
 # ── Syrena ────────────────────────────────────────────────────────────────
@@ -75,10 +100,10 @@ def siren_file(kind: str = "alarm") -> Path:
     return synth
 
 
-def _play_file(path: Path) -> None:
+def _play_file(path: Path, max_seconds: float = 120) -> None:
     player = _player()
     if player:
-        _run(player + [str(path)])
+        _run(player + [str(path)], max_seconds=max_seconds)
 
 
 # ── Mowa ──────────────────────────────────────────────────────────────────
@@ -112,7 +137,7 @@ def _background(fn, *args) -> None:
 
 def play_siren(kind: str = "alarm") -> None:
     if not _muted():
-        _background(_play_file, siren_file(kind))
+        _background(_play_file, siren_file(kind), SIREN_SECONDS.get(kind, 10))
 
 
 def speak(text: str, lang: str = "pl", repeat: int = 1) -> None:

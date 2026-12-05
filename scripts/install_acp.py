@@ -10,7 +10,10 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-python = Path(sys.executable).resolve()
+# Python z wirtualnego środowiska projektu (.venv) – tam są zainstalowane biblioteki.
+# Nie używamy .resolve(): zamieniłoby ścieżkę .venv na systemowego Pythona bez bibliotek.
+venv_python = ROOT / ".venv" / "bin" / "python"
+python = venv_python if venv_python.exists() else Path(sys.executable)
 cfg_path = Path.home() / ".jetbrains" / "acp.json"
 cfg_path.parent.mkdir(parents=True, exist_ok=True)
 

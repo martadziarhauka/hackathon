@@ -69,6 +69,8 @@ CREATE TABLE IF NOT EXISTS groups (
     streets     TEXT,                         -- JSON: nazwy ulic po kolei
     reason      TEXT,
     status      TEXT NOT NULL DEFAULT 'reported', -- 'reported' | 'assigned' | 'released'
+    router_id   TEXT,                         -- przez który router przyszło zgłoszenie (NULL = sztab/operator)
+    synced      INTEGER NOT NULL DEFAULT 1,   -- 0 = przydział zrobiony offline, czeka na synchronizację
     created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -109,4 +111,40 @@ CREATE TABLE IF NOT EXISTS broadcasts (
     sources      TEXT,                         -- JSON: lista źródeł
     approved     INTEGER NOT NULL DEFAULT 0,
     created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Mieszkańcy zarejestrowani wcześniej (przed kryzysem) – dostają osobistą instrukcję w telefonie
+CREATE TABLE IF NOT EXISTS residents (
+    id          INTEGER PRIMARY KEY,
+    code        TEXT NOT NULL UNIQUE,       -- krótki kod do otwarcia „Mojej instrukcji”
+    name        TEXT NOT NULL,
+    location    TEXT NOT NULL,              -- gdzie zwykle przebywa (dom, akademik, uczelnia)
+    lat         REAL NOT NULL,
+    lon         REAL NOT NULL,
+    people      INTEGER NOT NULL DEFAULT 1, -- ile osób w gospodarstwie / pod opieką
+    needs       TEXT,                       -- np. „wózek”, „senior”, „dzieci”
+    group_id    INTEGER REFERENCES groups(id),
+    router_id   TEXT,                       -- sieć „kryzysowa”, z którą telefon łączy się automatycznie
+    created_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+-- Routery Wi-Fi (sieć kryzysowa bez internetu) w znanych miejscach
+CREATE TABLE IF NOT EXISTS routers (
+    id         TEXT PRIMARY KEY,
+    name       TEXT NOT NULL,
+    lat        REAL NOT NULL,
+    lon        REAL NOT NULL,
+    online     INTEGER NOT NULL DEFAULT 1,  -- 1 = ma łączność ze sztabem
+    last_sync  TEXT
+);
+
+-- Kwoty miejsc: ile osób dany router może skierować do danego schronu.
+-- Niezużyta kwota jest zarezerwowana – dzięki temu router odcięty od sztabu
+-- może dalej kierować ludzi bez ryzyka przepełnienia schronu.
+CREATE TABLE IF NOT EXISTS quotas (
+    router_id   TEXT NOT NULL REFERENCES routers(id),
+    shelter_id  INTEGER NOT NULL REFERENCES shelters(id),
+    quota       INTEGER NOT NULL,
+    used        INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (router_id, shelter_id)
 );

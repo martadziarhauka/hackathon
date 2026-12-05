@@ -88,11 +88,21 @@ def set_threat(threat: str, power_outage: bool = False) -> dict:
     if threat not in THREATS:
         raise ValueError(f"Nieznany rodzaj ataku „{threat}”. Dozwolone: {', '.join(THREATS)}.")
     ensure_db()
+    from tools.network import allocate_quotas
     with get_conn() as conn:
         conn.execute("""UPDATE alert_state SET threat = ?, phase = 'alarm', power_outage = ?,
                         updated_at = datetime('now') WHERE id = 1""", (threat, int(power_outage)))
+        quotas = allocate_quotas(conn, threat)
     t = THREATS[threat]
+    from audio.tts import play_siren, speak
+    play_siren("alarm")
+    speak(f"Uwaga! Uwaga! Uwaga! Ogłaszam alarm. Zagrożenie: {t['label']}. Słuchaj komunikatów dla swojego sektora.", "pl")
+    from tools.residents import plan_residents
+    residents = plan_residents()
     return {"phase": "alarm", "threat": threat, "label": t["label"],
+            "router_quotas": quotas,
+            "residents_auto_planned": {"count": residents["residents_planned"], "decisions": residents["decisions"],
+                                       "note": "Zarejestrowani mieszkańcy dostali osobiste instrukcje w telefonie."},
             "time_budget_min": t["time_budget_min"], "power_outage": power_outage,
             "note": "Limit czasu dojścia to parametr modelu (README).",
             "source": cite("psp_air", section="rozdz. 4") + cite("model")}
@@ -200,28 +210,42 @@ def _release(conn, g: dict) -> None:
 
 
 def _assign(conn, g: dict) -> dict:
+    from tools.network import available, consume
     alert = _alert(conn)
     _sync_router(conn)
     router = get_router()
-    plan = plan_group(router, g, _shelters(conn), alert["threat"], _hazards(conn), bool(alert["power_outage"]))
+    net_router = g.get("router_id")
+    avail = available(conn, net_router)
+    shelters = _shelters(conn)
+    for s_ in shelters:                       # ile miejsc może przydzielić TEN router (kwoty)
+        s_["occupancy"] = s_["capacity"] - avail.get(s_["id"], 0)
+    plan = plan_group(router, g, shelters, alert["threat"], _hazards(conn), bool(alert["power_outage"]))
     route, streets, split = [], [], None
     if plan.get("people") and plan["people"] < g["people"]:
         # podział grupy: ta część idzie do wybranego schronu, reszta jako nowa grupa
         rest = g["people"] - plan["people"]
         conn.execute("UPDATE groups SET people = ? WHERE id = ?", (plan["people"], g["id"]))
-        cur = conn.execute("""INSERT INTO groups (location, sector, lat, lon, people, needs, step_free, reduced)
-                              VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        cur = conn.execute("""INSERT INTO groups (location, sector, lat, lon, people, needs, step_free, reduced,
+                                                    router_id)
+                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                            (g["location"], g["sector"], g["lat"], g["lon"], rest, g["needs"],
-                            g["step_free"], g["reduced"]))
+                            g["step_free"], g["reduced"], g.get("router_id")))
         split = {"group_id": cur.lastrowid, "people": rest}
         g = dict(g, people=plan["people"])
+    quota_detail = None
     if plan["decision"] == "shelter":
         s = plan["shelter"]
+        quota_detail = consume(conn, net_router, s["id"], g["people"])
         conn.execute("UPDATE shelters SET occupancy = occupancy + ? WHERE id = ?", (g["people"], s["id"]))
         router.add_load(plan["path"], g["people"])
         _save_load(conn, plan["path"], g["people"])
         route = router.path_coords(plan["path"], step=2)
         streets = router.path_streets(plan["path"])
+    online = True
+    if net_router:
+        r_ = conn.execute("SELECT online FROM routers WHERE id = ?", (net_router,)).fetchone()
+        online = bool(r_["online"]) if r_ else True
+    conn.execute("UPDATE groups SET synced = ? WHERE id = ?", (int(online), g["id"]))
     conn.execute("""UPDATE groups SET decision = ?, shelter_id = ?, walk_min = ?, route = ?, route_nodes = ?,
                     streets = ?, reason = ?, status = 'assigned' WHERE id = ?""",
                  (plan["decision"], plan["shelter"]["id"] if plan["shelter"] else None, plan["walk_min"],
@@ -229,6 +253,8 @@ def _assign(conn, g: dict) -> dict:
                   plan["reason"], g["id"]))
     out = {"group_id": g["id"], "people": g["people"], "decision": plan["decision"], "reason": plan["reason"],
            "rejected": plan["rejected"]}
+    if net_router:
+        out["via_router"] = {"router": net_router, "online": online, "places_from": quota_detail}
     if split:
         rest = dict(conn.execute("SELECT * FROM groups WHERE id = ?", (split["group_id"],)).fetchone())
         out["split_rest"] = _assign(conn, rest)
@@ -274,6 +300,32 @@ def assign_evacuation(group_id: int) -> dict:
             raise ValueError("Alarm nie jest ogłoszony – najpierw set_threat na podstawie oficjalnego ostrzeżenia.")
         _release(conn, g)
         return _assign(conn, g)
+
+
+def evacuate_group(location: str, people: int, needs: str = "", language: str = "pl") -> dict:
+    """Grupa ludzi w konkretnym miejscu: rejestruje grupę, wybiera schron i trasę (albo „zostań w budynku”)
+    i nadaje komunikat dla tej grupy (z samokontrolą i zatwierdzeniem operatora). Używaj dla każdej grupy.
+
+    Args:
+        location: nazwa miejsca w mianowniku, np. "Plac Politechniki", "Tamka"
+        people: liczba osób
+        needs: szczególne potrzeby, np. "wózek", "seniorzy", "dzieci" (puste, jeśli brak)
+        language: język komunikatu: "pl", "en" albo "uk"
+    """
+    from tools.broadcast import broadcast_alert
+    g = report_group(location, people, needs)
+    results, todo = [], [assign_evacuation(g["group_id"])]
+    while todo:
+        a = todo.pop()
+        b = broadcast_alert(a["group_id"], language)
+        results.append({"group_id": a["group_id"], "people": a["people"], "decision": a["decision"],
+                        "shelter": a.get("shelter"), "walk_min": a.get("walk_min"), "reason": a["reason"],
+                        "broadcast_sent": b.get("sent"), "steps": b.get("steps") or a.get("steps"),
+                        "not_sent_because": None if b.get("sent") else (b.get("reason") or b.get("self_check"))})
+        if "split_rest" in a:
+            todo.append(a["split_rest"])
+    return {"location": g["location"], "sector": g["sector"], "groups": results,
+            "source": [DB_SOURCE, "trasa: OpenStreetMap (graf offline)"] + cite("psp_air", section="rozdz. 3–4")}
 
 
 def find_shelters(location: str, limit: int = 5) -> dict:
