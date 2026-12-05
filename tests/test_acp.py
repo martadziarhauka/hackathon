@@ -3,7 +3,11 @@ import json, os, subprocess, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-env = dict(os.environ, PYTHONPATH=str(ROOT / "tests" / "fake_ollama"), KOORDYNATOR_MUTE="1")
+import tempfile
+_TMP = Path(tempfile.mkdtemp(prefix="koordynator_acp_"))       # osobna baza – robocza zostaje nietknięta
+env = dict(os.environ, PYTHONPATH=str(ROOT / "tests" / "fake_ollama"), KOORDYNATOR_MUTE="1",
+           KOORDYNATOR_DB=str(_TMP / "test.db"), KOORDYNATOR_LOGS=str(_TMP / "logs"),
+           KOORDYNATOR_OUTPUTS=str(_TMP / "outputs"), KOORDYNATOR_BACKUPS=str(_TMP / "backups"))
 subprocess.run([sys.executable, str(ROOT / "main.py"), "--init-db"], check=True, env=env, capture_output=True)
 p = subprocess.Popen([sys.executable, str(ROOT / "main.py")], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                      stderr=subprocess.PIPE, text=True, env=env)

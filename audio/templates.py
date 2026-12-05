@@ -126,6 +126,20 @@ def build_message(group: dict, shelter: dict | None, hazards: list[dict], lang: 
         steps = [{"icon": s["icon"], "text": tr(s["text"], lang)} for s in base["steps"]]
         kind = "chemical" if decision == "stay_sealed" else "stay"
 
+    # grupa stoi w strefie pożaru / uderzenia / zawalenia → najpierw ostrzeżenie
+    from core.geo import haversine_m
+    labels = {"strike": "miejsce uderzenia", "fire": "pożar", "collapse": "zawalony budynek", "uxo": "niewybuch"}
+    inside = [h for h in hazards if h["type"] in labels
+              and haversine_m(group["lat"], group["lon"], h["lat"], h["lon"]) <= h["radius_m"]]
+    if inside and lang == "pl":
+        h = inside[0]
+        if decision == "shelter":
+            warn = f"Uwaga: jesteś w strefie zagrożenia ({labels[h['type']]} – {h['location']}). Oddal się trasą poniżej."
+        else:
+            warn = (f"Uwaga: w pobliżu {labels[h['type']]} ({h['location']}). Jeśli zagrożony jest Twój budynek – "
+                    "wyjdź i oddal się od niego, potem schroń się w innym budynku.")
+        steps.insert(0, {"icon": "warning", "text": warn})
+
     who = t["who_step_free"] if group.get("step_free") else t["who_all"]
     header = t["alarm"].format(sector=group.get("sector") or "-", location=group.get("location") or "-") + " " + who
     spoken = header + " " + " ".join(f"{t['step'].format(n=i + 1)}: {s['text']}" for i, s in enumerate(steps))

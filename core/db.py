@@ -9,6 +9,7 @@ W kodzie:
         rows = conn.execute("SELECT * FROM shelters").fetchall()
 """
 import csv
+import re
 import sqlite3
 import sys
 from pathlib import Path
@@ -16,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from core.config import CRITICAL_RADIUS_M, DATA, DB_PATH
+from core.geo import nearest_street, sector_of
 from core.geo import haversine_m
 
 SCHEMA = Path(__file__).resolve().parent / "schema.sql"
@@ -43,6 +45,28 @@ def _default_kind(row: dict) -> str:
     return {"underground": "metro", "open_space": "park", "building": "mds"}[row["type"]]
 
 
+_NAMELESS = re.compile(r"^(Garaż podziemny|Parking|Plac|Park)( \(\d+\))?$")
+
+
+def _readable_name(name: str, lat: float, lon: float, used: dict) -> str:
+    """Obiekty bez nazwy w OSM („Garaż podziemny (7)”) dostają nazwę od najbliższej ulicy,
+    żeby komunikat mówił człowiekowi, dokąd iść: „Garaż podziemny – ul. Koszykowa”."""
+    m = _NAMELESS.match(name or "")
+    if m:
+        try:
+            street = nearest_street(lat, lon)
+        except Exception:  # noqa: BLE001 – brak street_points.csv → zostaje nazwa z pliku
+            street = None
+        if street:
+            base = f"{m.group(1)} – ul. {street}" if not street.lower().startswith(("plac", "al", "rondo", "most", "skwer"))\
+                else f"{m.group(1)} – {street}"
+        else:
+            base = f"{m.group(1)} – {sector_of(lat, lon)}"     # brak ulicy w pobliżu → nazwa sektora
+        used[base] = used.get(base, 0) + 1
+        return base if used[base] == 1 else f"{base} ({used[base]})"
+    return name
+
+
 def load_shelters(conn: sqlite3.Connection) -> int:
     """Ładuje wszystkie pliki data/shelters_*.csv do tabeli shelters.
 
@@ -50,6 +74,7 @@ def load_shelters(conn: sqlite3.Connection) -> int:
     Opcjonalne: kind, step_free (0/1), needs_power (0/1), note, source.
     """
     count = 0
+    used: dict[str, int] = {}
     for path in sorted(DATA.glob("shelters_*.csv")):
         with open(path, encoding="utf-8") as f:
             for row in csv.DictReader(f):
@@ -59,11 +84,12 @@ def load_shelters(conn: sqlite3.Connection) -> int:
                 # metro: bez schodów tylko windą → nie działa bez prądu
                 default_power = 1 if kind == "metro" else 0
                 default_step_free = 1 if kind == "parking" else 0  # podjazd dla aut
+                name = _readable_name(row["name"], float(row["lat"]), float(row["lon"]), used)
                 conn.execute(
                     """INSERT INTO shelters (name, type, kind, lat, lon, capacity,
                                              step_free, needs_power, note, source)
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-                    (row["name"], row["type"], kind, float(row["lat"]), float(row["lon"]),
+                    (name, row["type"], kind, float(row["lat"]), float(row["lon"]),
                      _int(row["capacity"], 100),
                      _int(row.get("step_free"), default_step_free),
                      _int(row.get("needs_power"), default_power),
@@ -74,12 +100,38 @@ def load_shelters(conn: sqlite3.Connection) -> int:
     return count
 
 
+# Z „urzędów” w OSM (118 w obszarze: urzędy miar, fundusze, inspektoraty…) jako możliwe cele ataku
+# traktujemy tylko ośrodki władzy, wojsko, służby i zarządzanie kryzysowe. Pozostałe kategorie
+# (podstacje, dworce, obiekty wojskowe) – wszystkie.
+_TARGET_GOV = re.compile(
+    r"ministerstw|kancelaria (prezydenta|prezesa|sejmu|senatu)|^sejm|^senat|komisji sejmowych|belweder"
+    r"|trybunał konstytucyjny|dowództw|sztab|służba (wywiadu|kontrwywiadu)|agencja (uzbrojenia|wywiadu|bezpiecz)"
+    r"|rządowe centrum bezpieczeństwa|centralne biuro antykorupcyjne|państwowa agencja atomistyki"
+    r"|^urząd (m\.st\.|miasta stołecznego)|komenda (główna policji|miejska państwowej straży)", re.I)
+
+
+def _is_target(row: dict, metro_names: set) -> bool:
+    name, kind = (row.get("name") or "").strip(), row.get("kind")
+    if kind == "government":
+        return bool(_TARGET_GOV.search(name))
+    if kind == "railway_station":       # stacje metra to nasze schrony, nie cele; WKD – mały przystanek
+        return name not in metro_names and "WKD" not in name
+    if kind == "power":                 # sieć 110 kV (RPZ/GPZ); podstacje tramwajowe i 15 kV pomijamy
+        return bool(re.search(r"110|RPZ|GPZ|elektrociep", name))
+    if kind == "military":              # bunkry z II wojny (Ringstand) to zabytki
+        return "ringstand" not in name.lower()
+    return True
+
+
 def load_critical(conn: sqlite3.Connection) -> int:
     """Ładuje data/critical_*.csv (name, kind, lat, lon, source)."""
     count = 0
+    metro_names = {r["name"] for r in conn.execute("SELECT name FROM shelters WHERE kind = 'metro'")}
     for path in sorted(DATA.glob("critical_*.csv")):
         with open(path, encoding="utf-8") as f:
             for row in csv.DictReader(f):
+                if not _is_target(row, metro_names):
+                    continue
                 conn.execute(
                     "INSERT INTO critical_sites (name, kind, lat, lon, source) VALUES (?, ?, ?, ?, ?)",
                     (row["name"], row.get("kind"), float(row["lat"]), float(row["lon"]),
@@ -148,6 +200,8 @@ def load_residents(conn: sqlite3.Connection) -> int:
 def init_db(reset: bool = True) -> dict:
     """Tworzy bazę według schema.sql i ładuje dane z katalogu data/."""
     if reset:
+        from core.backup import backup
+        backup("before_init")                       # stara baza nie ginie bez śladu
         for suffix in ("", "-journal", "-wal", "-shm"):
             p = Path(str(DB_PATH) + suffix)
             if p.exists():
@@ -174,6 +228,10 @@ _checked = False
 def ensure_db() -> None:
     """Tworzy bazę, jeśli nie istnieje; starszą bazę uzupełnia o nowe tabele i kolumny."""
     global _checked
+    from core.backup import backup, check_and_recover
+    restored = check_and_recover()                  # uszkodzona baza → ostatnia dobra kopia
+    if restored:
+        print(f"Baza była uszkodzona – przywrócono kopię {restored}", file=sys.stderr)
     if not DB_PATH.exists():
         init_db()
         _checked = True
@@ -190,6 +248,7 @@ def ensure_db() -> None:
         if not conn.execute("SELECT 1 FROM routers LIMIT 1").fetchone():
             load_routers(conn)
     _checked = True
+    backup("start")
 
 
 if __name__ == "__main__":

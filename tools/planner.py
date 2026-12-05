@@ -34,8 +34,9 @@ def shelter_problems(s: dict, group: dict, threat: str | None, hazards: list[dic
         if chem:
             problems.append(f"podziemie w strefie skażenia chemicznego ({chem.get('location') or 'zgłoszone'})")
     for h in hazards:
-        if h["type"] != "chemical" and haversine_m(s["lat"], s["lon"], h["lat"], h["lon"]) <= h["radius_m"]:
-            problems.append(f"w strefie zagrożenia: {h.get('location') or h['type']}")
+        # schron w strefie zagrożenia albo tuż przy niej (bufor 100 m – dym, gruz, kolejne uderzenia)
+        if h["type"] != "chemical" and haversine_m(s["lat"], s["lon"], h["lat"], h["lon"]) <= h["radius_m"] + 100:
+            problems.append(f"przy strefie zagrożenia: {h.get('location') or h['type']}")
     if check_capacity:
         free = s["capacity"] - s["occupancy"]
         if s["status"] == "full" or free < group["people"]:

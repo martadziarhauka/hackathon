@@ -42,6 +42,8 @@ def register_resident(name: str, location: str, needs: str = "", people: int = 1
         alarm = _alert(conn)["phase"] == "alarm"
     if alarm:                                  # alarm już trwa → od razu instrukcja
         plan_residents(only_id=rid)
+    from core.backup import backup
+    backup("register_resident")
     return {"resident_id": rid, "code": code, "location": place["matched"], "source": SOURCE}
 
 

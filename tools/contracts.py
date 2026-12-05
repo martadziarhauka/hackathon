@@ -15,8 +15,9 @@ from tools.families import (check_family, find_person, link_family, register_per
 TOOLS = [
     # alarm i skutki uderzeń
     set_threat, add_hazard, report_shelter_status,
-    # ewakuacja
-    evacuate_group, report_group, assign_evacuation, broadcast_alert, find_shelters, get_status, what_to_take,
+    # ewakuacja – model widzi JEDNO narzędzie dla grup (evacuate_group), żeby nie gubił kroków.
+    # report_group i assign_evacuation zostają w kodzie (używa ich evacuate_group i demo), ale nie w liście.
+    evacuate_group, broadcast_alert, find_shelters, get_status, what_to_take,
     # odwołanie alarmu
     all_clear,
     # sieć kryzysowa (routery Wi-Fi, kwoty miejsc)

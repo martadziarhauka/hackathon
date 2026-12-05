@@ -4,6 +4,8 @@ Lokalny Koordynator Ewakuacji – punkt startowy.
     python main.py            # serwer ACP po stdio (uruchamiany przez JetBrains IDE / Air)
     python main.py --cli      # rozmowa z agentem w terminalu (do testów)
     python main.py --init-db  # utworzenie bazy od zera (schrony, infrastruktura krytyczna)
+    python main.py --backups  # lista automatycznych kopii bazy
+    python main.py --restore [plik]  # przywrócenie bazy z kopii (domyślnie najnowszej)
 """
 import argparse
 import os
@@ -21,7 +23,9 @@ def run_acp() -> None:
     from core.db import ensure_db
     from tools.routing import get_router
     from agent.acp_server import AcpServer
+    from agent.llm import warm_up
     ensure_db()
+    warm_up()                              # model ładuje się w tle, równolegle z grafem
     get_router()                           # wczytanie grafu przy starcie, nie w trakcie alarmu
     AcpServer(sys.stdin, protocol_out).serve()
 
@@ -29,10 +33,12 @@ def run_acp() -> None:
 def run_cli() -> None:
     from core.db import ensure_db
     from tools.routing import get_router
-    from agent.llm import Agent
+    from agent.llm import Agent, warm_up
     ensure_db()
-    print("Wczytuję graf ulic…")
+    print("Wczytuję graf ulic i model…")
+    th = warm_up()
     get_router()
+    th.join()
     agent = Agent(session_id="cli")
     print("Lokalny Koordynator Ewakuacji (CLI). Wpisz zgłoszenie, „exit” kończy.\n")
 
@@ -59,8 +65,18 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--cli", action="store_true", help="tryb terminalowy")
     p.add_argument("--init-db", action="store_true", help="utwórz bazę od zera")
+    p.add_argument("--backups", action="store_true", help="lista kopii zapasowych")
+    p.add_argument("--restore", nargs="?", const="", metavar="PLIK", help="przywróć bazę z kopii")
     a = p.parse_args()
-    if a.init_db:
+    if a.backups:
+        from core.backup import list_backups
+        for b in list_backups():
+            print(b.name)
+    elif a.restore is not None:
+        from core.backup import backup, restore
+        print("Przywrócono:", restore(a.restore or None))
+        backup("restore")
+    elif a.init_db:
         from core.db import init_db
         print(init_db())
     elif a.cli:

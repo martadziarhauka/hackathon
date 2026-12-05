@@ -12,3 +12,6 @@ outputs/
 data/map/graph_cache.pkl
 audio/voices/
 audio/*_synth.wav
+.snapshot.tgz
+backups/
+*.broken

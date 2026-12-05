@@ -97,3 +97,48 @@ def broadcast_alert(group_id: int, language: str = "pl") -> dict:
     return {"sent": True, "broadcast_id": bid, "header": msg["header"],
             "steps": [s["text"] for s in msg["steps"]], "self_check": "OK",
             "visual_screen": visual, "voice": engine(), "source": sources}
+
+
+DECISION_PL = {"shelter": "idą do schronu", "stay_in_place": "zostają w budynku",
+               "stay_sealed": "zostają w budynku i uszczelniają pomieszczenie (skażenie)"}
+
+
+def broadcast_groups(group_ids: list[int], reason: str, language: str = "pl") -> dict:
+    """Nowe komunikaty dla wielu grup naraz (po zmianie sytuacji) – JEDNO zatwierdzenie operatora."""
+    if not group_ids:
+        return {"sent": 0}
+    ensure_db()
+    items, failed = [], []
+    with get_conn() as conn:
+        hazards = _hazards(conn)
+        for gid in group_ids:
+            g = conn.execute("SELECT * FROM groups WHERE id = ?", (gid,)).fetchone()
+            if not g:
+                continue
+            g = dict(g)
+            verdict = self_check(conn, g)
+            if not verdict["ok"]:
+                failed.append({"group_id": gid, "errors": verdict["errors"]})
+                continue
+            sh = conn.execute("SELECT * FROM shelters WHERE id = ?", (g["shelter_id"],)).fetchone() \
+                if g["shelter_id"] else None
+            items.append((g, build_message(g, dict(sh) if sh else None, hazards, language)))
+    if not items:
+        return {"sent": 0, "failed_self_check": failed}
+    preview = f"Powód: {reason}\n\n" + "\n\n".join(
+        f"{m['header']}\n" + "\n".join(f"  {i + 1}. {st['text']}" for i, st in enumerate(m["steps"][:4]))
+        for _, m in items)
+    if not request_approval(f"Nowe komunikaty dla {len(items)} grup ({sum(g['people'] for g, _ in items)} os.)",
+                            preview):
+        return {"sent": 0, "reason": "Operator nie zatwierdził komunikatów."}
+    with get_conn() as conn:
+        for g, m in items:
+            src = (CHEMICAL_SEALED if g["decision"] == "stay_sealed" else STAY_IN_PLACE)["sources"] \
+                if g["decision"] != "shelter" else cite("psp_air", section="rozdz. 3–4")
+            cur = conn.execute("""INSERT INTO broadcasts (kind, group_id, sector, language, text, steps, sources, approved)
+                                  VALUES (?, ?, ?, ?, ?, ?, ?, 1)""",
+                               (m["kind"], g["id"], g["sector"], language, m["text"],
+                                json.dumps(m["steps"], ensure_ascii=False), json.dumps(src, ensure_ascii=False)))
+            write_visual(cur.lastrowid, m, src)
+            speak(m["text"], language, repeat=SPEAK_REPEAT)
+    return {"sent": len(items), "failed_self_check": failed}

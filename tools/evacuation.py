@@ -91,7 +91,7 @@ def set_threat(threat: str, power_outage: bool = False) -> dict:
     from tools.network import allocate_quotas
     with get_conn() as conn:
         conn.execute("""UPDATE alert_state SET threat = ?, phase = 'alarm', power_outage = ?,
-                        updated_at = datetime('now') WHERE id = 1""", (threat, int(power_outage)))
+                        updated_at = datetime('now','localtime') WHERE id = 1""", (threat, int(power_outage)))
         quotas = allocate_quotas(conn, threat)
     t = THREATS[threat]
     from audio.tts import play_siren, speak
@@ -142,15 +142,31 @@ def add_hazard(type: str, location: str, radius_m: int = 0, description: str = "
                                                              bool(_alert(conn)["power_outage"]),
                                                              check_capacity=False))
             near_chem = type == "chemical" and in_chemical_influence(g["lat"], g["lon"], hazards)
-            if hit or bad_shelter or (near_chem and g["decision"] != "stay_sealed"):
+            # grupa stoi w nowej strefie zagrożenia – musi dostać nową instrukcję (wyjść ze strefy)
+            inside_new = haversine_m(g["lat"], g["lon"], place["lat"], place["lon"]) <= radius
+            if hit or bad_shelter or inside_new or (near_chem and g["decision"] != "stay_sealed"):
                 affected.append(g["id"])
     changes = [_replan(gid) for gid in affected]
-    changes = [c for c in changes if c.get("changed")]
-    return {"hazard_id": hid, "type": type, "label": HAZARDS[type]["label"],
-            "location": place["matched"], "matched_exactly": place["exact"], "radius_m": radius,
-            "replanned_groups": changes,
-            "next": "Dla przekierowanych grup nadaj nowe komunikaty (broadcast_alert)." if changes else None,
-            "source": [DB_SOURCE]}
+    with get_conn() as conn:
+        inside = {r["id"] for r in conn.execute("SELECT id, lat, lon FROM groups WHERE status = 'assigned'")
+                  if haversine_m(r["lat"], r["lon"], place["lat"], place["lon"]) <= radius}
+    changes = [c for c in changes if c.get("changed") or c["group_id"] in inside]
+    summary = f"Dodano strefę: {HAZARDS[type]['label']} – {place['matched']} (promień {radius} m)."
+    sent = None
+    if changes:
+        from tools.broadcast import DECISION_PL, broadcast_groups
+        sent = broadcast_groups([c["group_id"] for c in changes], reason=summary)
+        people = sum(c.get("people", 0) for c in changes)
+        kinds = sorted({DECISION_PL.get(c["decision"], c["decision"]) for c in changes})
+        summary += (f" Zmieniono decyzję dla {len(changes)} grup ({people} os.): {'; '.join(kinds)}."
+                    f" Nadano nowe komunikaty: {sent.get('sent', 0)}.")
+    else:
+        summary += " Żadna grupa nie wymagała zmiany trasy."
+    return {"summary": summary, "hazard_id": hid, "type": type, "label": HAZARDS[type]["label"],
+            "location": place["matched"], "radius_m": radius,
+            "replanned_groups": [{"group_id": c["group_id"], "people": c.get("people"), "decision": c["decision"],
+                                  "shelter": c.get("shelter")} for c in changes],
+            "broadcasts": sent, "source": [DB_SOURCE]}
 
 
 def report_shelter_status(shelter: str, status: str, note: str = "") -> dict:
@@ -171,9 +187,19 @@ def report_shelter_status(shelter: str, status: str, note: str = "") -> dict:
             "SELECT id FROM groups WHERE shelter_id = ? AND status = 'assigned' ORDER BY id DESC", (s["id"],))]
     changes = []
     if status == "closed":
-        changes = [_replan(gid) for gid in waiting]
-    return {"shelter": s["name"], "status": status, "replanned_groups": [c for c in changes if c.get("changed")],
-            "source": [DB_SOURCE]}
+        changes = [c for c in (_replan(gid) for gid in waiting) if c.get("changed")]
+    label = {"open": "otwarty", "closed": "zamknięty", "full": "pełny"}[status]
+    summary = f"Schron „{s['name']}” oznaczony jako {label} – nie kierujemy tam nowych osób." if status != "open" \
+        else f"Schron „{s['name']}” znowu przyjmuje ludzi."
+    sent = None
+    if changes:
+        from tools.broadcast import broadcast_groups
+        sent = broadcast_groups([c["group_id"] for c in changes], reason=summary)
+        summary += f" Przekierowano {len(changes)} grup, nadano komunikaty: {sent.get('sent', 0)}."
+    return {"summary": summary, "shelter": s["name"], "status": status,
+            "replanned_groups": [{"group_id": c["group_id"], "decision": c["decision"], "shelter": c.get("shelter")}
+                                 for c in changes],
+            "broadcasts": sent, "source": [DB_SOURCE]}
 
 
 def report_group(location: str, people: int, needs: str = "") -> dict:
@@ -324,7 +350,23 @@ def evacuate_group(location: str, people: int, needs: str = "", language: str = 
                         "not_sent_because": None if b.get("sent") else (b.get("reason") or b.get("self_check"))})
         if "split_rest" in a:
             todo.append(a["split_rest"])
-    return {"location": g["location"], "sector": g["sector"], "groups": results,
+    kind_pl = {"metro": "stacja metra", "parking": "garaż podziemny", "schron": "schron", "ukrycie": "ukrycie",
+               "mds": "miejsce doraźnego schronienia"}
+    with get_conn() as conn:
+        kinds = {r["name"]: r["kind"] for r in conn.execute("SELECT name, kind FROM shelters")}
+    lines = []
+    for r in results:
+        if r["decision"] == "shelter":
+            what = f"{kind_pl.get(kinds.get(r['shelter']), 'schron')} {r['shelter']}"
+            lines.append(f"{r['people']} os. → {what}, ok. {max(1, round(r['walk_min'] or 1))} min marszu.")
+        elif r["decision"] == "stay_sealed":
+            lines.append(f"{r['people']} os. → zostają w budynku i uszczelniają pomieszczenie (skażenie w pobliżu).")
+        else:
+            lines.append(f"{r['people']} os. → zostają w budynku (brak bezpiecznego schronu w zasięgu czasu).")
+        if not r["broadcast_sent"]:
+            lines[-1] += " Komunikat NIE został nadany."
+    summary = f"{g['location']}: " + " ".join(lines)
+    return {"summary": summary, "location": g["location"], "sector": g["sector"], "groups": results,
             "source": [DB_SOURCE, "trasa: OpenStreetMap (graf offline)"] + cite("psp_air", section="rozdz. 3–4")}
 
 
@@ -395,7 +437,7 @@ def all_clear() -> dict:
     if not request_approval("Odwołanie alarmu i plan wychodzenia ze schronów", preview):
         return {"sent": False, "reason": "Operator nie zatwierdził odwołania alarmu.", "source": [DB_SOURCE]}
     with get_conn() as conn:
-        conn.execute("UPDATE alert_state SET phase = 'all_clear', updated_at = datetime('now') WHERE id = 1")
+        conn.execute("UPDATE alert_state SET phase = 'all_clear', updated_at = datetime('now','localtime') WHERE id = 1")
         steps = ALL_CLEAR_STEPS["steps"] + [{"icon": "warning", "text": f"Unikaj: {avoid}."}]
         text = "Alarm odwołany. " + " ".join(st["text"] for st in steps)
         conn.execute("""INSERT INTO broadcasts (kind, sector, text, steps, sources, approved)
@@ -403,6 +445,12 @@ def all_clear() -> dict:
                      (text, json.dumps(steps, ensure_ascii=False), json.dumps(ALL_CLEAR_STEPS["sources"],
                                                                               ensure_ascii=False)))
         conn.execute("UPDATE groups SET status = 'released' WHERE status = 'assigned'")
+        # ludzie wychodzą → schrony, kwoty i obciążenie ulic wracają do zera
+        # (inaczej przy kolejnym alarmie tej samej nocy schrony wyglądałyby na pełne)
+        conn.execute("UPDATE shelters SET occupancy = 0")
+        conn.execute("DELETE FROM quotas")
+        conn.execute("DELETE FROM edge_load")
+    get_router().load.clear()
     from audio.tts import play_siren, speak
     play_siren("all_clear")
     speak(text, "pl")

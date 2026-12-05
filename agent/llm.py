@@ -12,7 +12,7 @@ from typing import Callable
 from agent import blackbox
 from agent.prompts import SYSTEM_PROMPT
 from agent.tool_registry import SCHEMAS, call_tool
-from core.config import MAX_TOOL_ROUNDS, OLLAMA_MODEL, OLLAMA_OPTIONS
+from core.config import MAX_TOOL_ROUNDS, OLLAMA_KEEP_ALIVE, OLLAMA_MODEL, OLLAMA_OPTIONS
 
 Event = Callable[[str, dict], None]
 MAX_HISTORY = 40
@@ -62,6 +62,8 @@ def _text_calls(content: str) -> list[dict]:
     from agent.tool_registry import BY_NAME
     calls = []
     for name, args in re.findall(r"\b([a-z_]+)\(([^()]*)\)", content or ""):
+        if name in ("report_group", "assign_evacuation"):   # stare nazwy → jedno narzędzie dla grup
+            name = "evacuate_group"
         if name not in BY_NAME:
             continue
         try:
@@ -69,8 +71,6 @@ def _text_calls(content: str) -> list[dict]:
             kwargs = {k.arg: ast.literal_eval(k.value) for k in node.keywords if k.arg}
         except (SyntaxError, ValueError):
             continue
-        if name == "report_group":                  # łańcuch report → assign → broadcast = evacuate_group
-            name = "evacuate_group"
         calls.append({"name": name, "arguments": kwargs})
         break                                       # jedno na rundę – wynik wraca do modelu
     return calls
@@ -79,6 +79,33 @@ def _text_calls(content: str) -> list[dict]:
 def _compact(result: dict, limit: int = 3500) -> str:
     text = json.dumps(result, ensure_ascii=False, default=str)
     return text if len(text) <= limit else text[:limit] + "…(skrócono)"
+
+
+def warm_up(model: str = OLLAMA_MODEL, background: bool = True):
+    """Progrzewa model przy starcie: Ollama ładuje go do pamięci i zapamiętuje przetworzony
+    prompt systemowy z opisami narzędzi. Dzięki temu pierwszy alarm nie czeka 30–60 s."""
+    import sys
+    import threading
+    import time
+
+    def _run():
+        t0 = time.time()
+        try:
+            _client().chat(model=model, tools=SCHEMAS, keep_alive=OLLAMA_KEEP_ALIVE,
+                           messages=[{"role": "system", "content": SYSTEM_PROMPT},
+                                     {"role": "user", "content": "test"}],
+                           options={**OLLAMA_OPTIONS, "num_predict": 1})
+            print(f"Model {model} gotowy ({time.time() - t0:.0f} s).", file=sys.stderr)
+            blackbox.log("warm_up", "-", model=model, seconds=round(time.time() - t0, 1))
+        except Exception as e:  # noqa: BLE001 – brak Ollamy nie blokuje startu
+            print(f"Nie udało się progrzać modelu {model}: {e}", file=sys.stderr)
+
+    if background:
+        th = threading.Thread(target=_run, daemon=True)
+        th.start()
+        return th
+    _run()
+    return None
 
 
 class Agent:
@@ -109,7 +136,7 @@ class Agent:
             if self.cancelled:
                 return "Przerwano."
             resp = client.chat(model=self.model, messages=self.messages, tools=SCHEMAS,
-                               options={**OLLAMA_OPTIONS, "num_ctx": 8192})
+                               options=OLLAMA_OPTIONS, keep_alive=OLLAMA_KEEP_ALIVE)
             msg = resp.message
             calls = [{"name": c.function.name, "arguments": dict(c.function.arguments or {})}
                      for c in (msg.tool_calls or [])]

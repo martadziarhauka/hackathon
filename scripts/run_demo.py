@@ -29,34 +29,26 @@ def scripted(msg: dict) -> None:
         blackbox.log("tool_result", "demo", tool=name, ok="error" not in res, result=res)
         return res
 
-    def broadcast_replanned(res):
-        for g in res.get("replanned_groups", []):
-            print(f"   ↻ grupa {g['group_id']} przekierowana: {g['decision']} {g.get('shelter') or ''}")
-            call("broadcast_alert", {"group_id": g["group_id"]})
-
     if not msg.get("actions"):
         print(f"   ⨯ pominięto: {msg.get('note', 'brak akcji')}")
     for a in msg.get("actions", []):
         if a.get("macro") == "evacuate":
-            g = call("report_group", a["args"])
-            todo = [call("assign_evacuation", {"group_id": g["group_id"]})]
-            while todo:
-                r = todo.pop()
-                if "error" in r:
-                    print("   ✗", r["error"])
-                    continue
-                print(f"   → grupa {r['group_id']} ({r['people']} os.): {r['decision']} "
-                      f"{r.get('shelter') or ''} {r.get('walk_min') or ''}")
-                b = call("broadcast_alert", {"group_id": r["group_id"]})
-                print(f"   📢 {'nadano' if b.get('sent') else 'NIE nadano'}: "
-                      f"{' | '.join(b.get('steps', [])[:3]) or b.get('reason') or b.get('self_check')}")
-                if "split_rest" in r:
-                    todo.append(r["split_rest"])
+            res = call("evacuate_group", a["args"])
+            if "error" in res:
+                print("   ✗", res["error"])
+                continue
+            for g in res["groups"]:
+                print(f"   → grupa {g['group_id']} ({g['people']} os.): {g['decision']} "
+                      f"{g.get('shelter') or ''} {g.get('walk_min') or ''}")
+                print(f"   📢 {'nadano' if g['broadcast_sent'] else 'NIE nadano'}: "
+                      f"{' | '.join((g.get('steps') or [])[:3])}")
         else:
             res = call(a["tool"], a["args"])
-            short = json.dumps(res, ensure_ascii=False, default=str)
-            print(f"   {a['tool']}: {short[:220]}")
-            broadcast_replanned(res)
+            if "summary" in res:
+                print(f"   {a['tool']}: {res['summary']}")
+            else:
+                short = json.dumps(res, ensure_ascii=False, default=str)
+                print(f"   {a['tool']}: {short[:220]}")
 
 
 def main():

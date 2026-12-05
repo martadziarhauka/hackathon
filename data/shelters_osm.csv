@@ -1,59 +1,123 @@
-name,type,lat,lon,capacity,source
-Centrum Nauki Kopernik,underground,52.239915,21.031788,800,OpenStreetMap
-Nowy Świat-Uniwersytet,underground,52.23682,21.016817,800,OpenStreetMap
-Rondo ONZ,underground,52.233073,20.998102,800,OpenStreetMap
-Politechnika,underground,52.218658,21.015303,800,OpenStreetMap
-Centrum,underground,52.231007,21.010186,800,OpenStreetMap
-Świętokrzyska,underground,52.235095,21.007899,800,OpenStreetMap
-Pole Mokotowskie,open_space,52.211982,21.00083,403152,OpenStreetMap
-Park im. Marszałka Edwarda Rydza-Śmigłego,open_space,52.228888,21.0392,138165,OpenStreetMap
-Łazienki Królewskie,open_space,52.212577,21.03392,371653,OpenStreetMap
-Ogród Saski,open_space,52.240643,21.008649,77745,OpenStreetMap
-Park Ujazdowski,open_space,52.222209,21.025755,25645,OpenStreetMap
-Dolina Szwajcarska,open_space,52.222426,21.022268,4170,OpenStreetMap
-Park Świętokrzyski,open_space,52.233852,21.004756,18052,OpenStreetMap
-Skwer Tadeusza Kahla,open_space,52.238725,21.032666,15750,OpenStreetMap
-Park Kazimierzowski,open_space,52.241402,21.020731,21782,OpenStreetMap
-Park Wielkopolski,open_space,52.217877,20.994625,14660,OpenStreetMap
-Park na Książęcem,open_space,52.231698,21.028857,48428,OpenStreetMap
-Skwer Księdza Jana Twardowskiego,open_space,52.241836,21.016697,4554,OpenStreetMap
-Skwer Bohdana Wodiczko,open_space,52.235727,21.023507,6450,OpenStreetMap
-Park Tadeusza Mazowieckiego,open_space,52.222627,21.031668,25504,OpenStreetMap
-Skwer Mieczysława Fogga,open_space,52.213529,21.018961,2617,OpenStreetMap
-Skwer Oleandrów,open_space,52.215776,21.01928,3605,OpenStreetMap
-Park Mirowski,open_space,52.238299,20.999674,18680,OpenStreetMap
-Skwer Jerzego Janickiego,open_space,52.230086,21.033638,4097,OpenStreetMap
-Park Janiny Porazińskiej,open_space,52.232271,21.033514,21369,OpenStreetMap
-Park Odkrywców,open_space,52.241277,21.030107,3153,OpenStreetMap
-Skwer Alfonsa Grotowskiego,open_space,52.224458,20.996355,8222,OpenStreetMap
-Park Jazdów,open_space,52.219139,21.029296,23306,OpenStreetMap
-Park Agrykola,open_space,52.219483,21.032298,22965,OpenStreetMap
-Park Karola Beyera,open_space,52.2343,21.027512,14822,OpenStreetMap
-Skwer Anki Kowalskiej,open_space,52.234638,21.024983,4465,OpenStreetMap
-Ogród Zamoyskich,open_space,52.24218,21.005823,5780,OpenStreetMap
-Krajobrazy biocenotyczne,open_space,52.213423,21.000951,9813,OpenStreetMap
-Park Belwederski,open_space,52.212267,21.027505,5875,OpenStreetMap
-Park przy Porcie Czerniakowskim - Zakątek Nurogęsi,open_space,52.219843,21.046145,6676,OpenStreetMap
-Plac Piłsudskiego,open_space,52.241151,21.012552,7676,OpenStreetMap
-Plac Konstytucji,open_space,52.222355,21.016193,13420,OpenStreetMap
-Plac Grzybowski,open_space,52.236148,21.003413,7589,OpenStreetMap
-Plac Małachowskiego,open_space,52.238997,21.01205,7229,OpenStreetMap
-Skwer Batalionu AK „Miłosz”,open_space,52.227498,21.02652,2317,OpenStreetMap
-Plac Jana Henryka Dąbrowskiego,open_space,52.237098,21.00935,3002,OpenStreetMap
-Plac Defilad,open_space,52.231761,21.005813,29610,OpenStreetMap
-Skwer Wolnego Słowa,open_space,52.230564,21.020008,1756,OpenStreetMap
-Rynek Solecki,open_space,52.231845,21.039767,1093,OpenStreetMap
-Skwer Martina Luthera Kinga,open_space,52.232033,20.994868,1310,OpenStreetMap
-Plac Zbawiciela,open_space,52.219858,21.017959,3751,OpenStreetMap
-Plac Politechniki,open_space,52.219987,21.011805,5801,OpenStreetMap
-Plac Trzech Krzyży,open_space,52.228709,21.022543,14274,OpenStreetMap
-Plac Na Rozdrożu,open_space,52.219331,21.024625,15153,OpenStreetMap
-Plac Unii Lubelskiej,open_space,52.213577,21.02167,5417,OpenStreetMap
-Plac Powstańców Warszawy,open_space,52.234782,21.013698,9076,OpenStreetMap
-Plac Żelaznej Bramy,open_space,52.239684,21.002752,6692,OpenStreetMap
-Plac Sokratesa Starynkiewicza,open_space,52.225731,20.996027,3216,OpenStreetMap
-Plac Wielopole,open_space,52.239306,21.000758,1824,OpenStreetMap
-Plac Pięciu Rogów,open_space,52.232416,21.015232,1502,OpenStreetMap
-Plac Bankowy,open_space,52.243111,21.002455,12530,OpenStreetMap
-Plac Zofii Wóycickiej,open_space,52.235904,21.03127,1413,OpenStreetMap
-Plac Centralny,open_space,52.232147,21.007919,10216,OpenStreetMap
+name,type,kind,lat,lon,capacity,step_free,needs_power,source
+Centrum Nauki Kopernik,underground,metro,52.239915,21.031788,800,0,1,OpenStreetMap
+Nowy Świat-Uniwersytet,underground,metro,52.23682,21.016817,800,0,1,OpenStreetMap
+Rondo ONZ,underground,metro,52.233073,20.998102,800,0,1,OpenStreetMap
+Politechnika,underground,metro,52.218658,21.015303,800,0,1,OpenStreetMap
+Centrum,underground,metro,52.231007,21.010186,800,0,1,OpenStreetMap
+Świętokrzyska,underground,metro,52.235095,21.007899,800,0,1,OpenStreetMap
+Garaż podziemny,underground,parking,52.230523,21.003676,50,1,0,OpenStreetMap
+InterContinental,underground,parking,52.232482,21.0022,50,1,0,OpenStreetMap
+Garaż podziemny (2),underground,parking,52.231718,21.009425,50,1,0,OpenStreetMap
+Garaż podziemny (3),underground,parking,52.227316,21.004904,50,1,0,OpenStreetMap
+Garaż podziemny (4),underground,parking,52.229604,21.013756,50,1,0,OpenStreetMap
+Garaż podziemny (5),underground,parking,52.230483,21.0037,50,1,0,OpenStreetMap
+Garaż podziemny (6),underground,parking,52.223597,21.017707,50,1,0,OpenStreetMap
+Garaż podziemny (7),underground,parking,52.222605,21.010419,50,1,0,OpenStreetMap
+Garaż podziemny (8),underground,parking,52.230873,21.002598,50,1,0,OpenStreetMap
+Garaż podziemny (9),underground,parking,52.23063,21.001661,50,1,0,OpenStreetMap
+Garaż podziemny (10),underground,parking,52.236999,20.999731,50,1,0,OpenStreetMap
+Garaż podziemny (11),underground,parking,52.233252,21.001178,50,1,0,OpenStreetMap
+Garaż podziemny (12),underground,parking,52.230413,21.020289,50,1,0,OpenStreetMap
+Garaż podziemny (13),underground,parking,52.218113,21.0075,50,1,0,OpenStreetMap
+Garaż podziemny (14),underground,parking,52.234756,21.014906,50,1,0,OpenStreetMap
+Garaż podziemny (15),underground,parking,52.228583,20.99875,50,1,0,OpenStreetMap
+Garaż podziemny (16),underground,parking,52.228402,20.997954,50,1,0,OpenStreetMap
+Garaż podziemny (17),underground,parking,52.231052,21.000783,50,1,0,OpenStreetMap
+Garaż podziemny (18),underground,parking,52.233095,21.000551,50,1,0,OpenStreetMap
+Garaż podziemny (19),underground,parking,52.234445,20.999169,50,1,0,OpenStreetMap
+Garaż podziemny (20),underground,parking,52.224066,21.020411,50,1,0,OpenStreetMap
+Garaż podziemny (21),underground,parking,52.227155,21.024744,50,1,0,OpenStreetMap
+Garaż podziemny (22),underground,parking,52.23102,21.032721,50,1,0,OpenStreetMap
+Garaż podziemny (23),underground,parking,52.23143,21.032778,50,1,0,OpenStreetMap
+Garaż podziemny (24),underground,parking,52.231075,21.032306,50,1,0,OpenStreetMap
+Garaż podziemny (25),underground,parking,52.230608,21.032116,50,1,0,OpenStreetMap
+Garaż podziemny (26),underground,parking,52.23105,21.030656,50,1,0,OpenStreetMap
+Garaż podziemny (27),underground,parking,52.227319,21.01123,50,1,0,OpenStreetMap
+Garaż podziemny (28),underground,parking,52.231034,21.039082,50,1,0,OpenStreetMap
+Garaż podziemny (29),underground,parking,52.241318,21.024162,50,1,0,OpenStreetMap
+Garaż podziemny (30),underground,parking,52.238282,21.007654,50,1,0,OpenStreetMap
+Garaż podziemny (31),underground,parking,52.225748,21.037521,50,1,0,OpenStreetMap
+Garaż podziemny (32),underground,parking,52.230259,21.036463,50,1,0,OpenStreetMap
+Garaż podziemny (33),underground,parking,52.231649,21.016465,50,1,0,OpenStreetMap
+Garaż podziemny (34),underground,parking,52.234659,21.022401,50,1,0,OpenStreetMap
+Garaż podziemny (35),underground,parking,52.236878,21.026157,50,1,0,OpenStreetMap
+Garaż podziemny (36),underground,parking,52.238661,21.022096,50,1,0,OpenStreetMap
+Parking A Elektrownia Powiśle,underground,parking,52.239764,21.028341,50,1,0,OpenStreetMap
+Parking B Elektrownia Powiśle,underground,parking,52.240112,21.02859,50,1,0,OpenStreetMap
+Garaż podziemny (37),underground,parking,52.235079,20.996065,50,1,0,OpenStreetMap
+Garaż podziemny (38),underground,parking,52.229551,21.023418,50,1,0,OpenStreetMap
+Garaż podziemny (39),underground,parking,52.223841,20.995076,50,1,0,OpenStreetMap
+Garaż podziemny (40),underground,parking,52.2193,21.001921,50,1,0,OpenStreetMap
+Garaż podziemny (41),underground,parking,52.230267,21.018912,50,1,0,OpenStreetMap
+Garaż podziemny (42),underground,parking,52.235432,21.013485,50,1,0,OpenStreetMap
+Garaż podziemny (43),underground,parking,52.234828,21.014083,50,1,0,OpenStreetMap
+Garaż podziemny (44),underground,parking,52.234554,21.009863,50,1,0,OpenStreetMap
+Garaż podziemny (45),underground,parking,52.239388,21.013322,50,1,0,OpenStreetMap
+Garaż podziemny (46),underground,parking,52.225674,21.037452,50,1,0,OpenStreetMap
+Garaż podziemny (47),underground,parking,52.224019,21.01875,50,1,0,OpenStreetMap
+Parking C Elektrownia Powiśle,underground,parking,52.240836,21.026679,50,1,0,OpenStreetMap
+Garaż podziemny (48),underground,parking,52.21794,21.007508,50,1,0,OpenStreetMap
+Garaż podziemny (49),underground,parking,52.235512,21.00725,50,1,0,OpenStreetMap
+Garaż podziemny (50),underground,parking,52.230186,21.001084,50,1,0,OpenStreetMap
+Garaż podziemny (51),underground,parking,52.229966,21.00121,50,1,0,OpenStreetMap
+Garaż podziemny (52),underground,parking,52.23455,21.012836,50,1,0,OpenStreetMap
+Garaż podziemny (53),underground,parking,52.234106,21.000412,50,1,0,OpenStreetMap
+Garaż podziemny (54),underground,parking,52.234131,21.000398,50,1,0,OpenStreetMap
+Garaż podziemny (55),underground,parking,52.234154,20.9993,50,1,0,OpenStreetMap
+Garaż podziemny (56),underground,parking,52.234162,20.999341,50,1,0,OpenStreetMap
+Garaż podziemny (57),underground,parking,52.233911,21.015743,50,1,0,OpenStreetMap
+Garaż podziemny (58),underground,parking,52.226505,21.004709,50,1,0,OpenStreetMap
+Garaż podziemny (59),underground,parking,52.226115,21.004906,50,1,0,OpenStreetMap
+Garaż podziemny (60),underground,parking,52.226496,21.004663,50,1,0,OpenStreetMap
+Pole Mokotowskie,open_space,park,52.211982,21.00083,403152,1,0,OpenStreetMap
+Park im. Marszałka Edwarda Rydza-Śmigłego,open_space,park,52.228888,21.0392,138165,1,0,OpenStreetMap
+Łazienki Królewskie,open_space,park,52.212577,21.03392,371653,1,0,OpenStreetMap
+Ogród Saski,open_space,park,52.240643,21.008649,77745,1,0,OpenStreetMap
+Park Ujazdowski,open_space,park,52.222209,21.025755,25645,1,0,OpenStreetMap
+Dolina Szwajcarska,open_space,park,52.222426,21.022268,4170,1,0,OpenStreetMap
+Park Świętokrzyski,open_space,park,52.233852,21.004756,18052,1,0,OpenStreetMap
+Skwer Tadeusza Kahla,open_space,park,52.238725,21.032666,15750,1,0,OpenStreetMap
+Park Kazimierzowski,open_space,park,52.241402,21.020731,21782,1,0,OpenStreetMap
+Park Wielkopolski,open_space,park,52.217877,20.994625,14660,1,0,OpenStreetMap
+Park na Książęcem,open_space,park,52.231698,21.028857,48428,1,0,OpenStreetMap
+Skwer Księdza Jana Twardowskiego,open_space,park,52.241836,21.016697,4554,1,0,OpenStreetMap
+Skwer Bohdana Wodiczko,open_space,park,52.235727,21.023507,6450,1,0,OpenStreetMap
+Park Tadeusza Mazowieckiego,open_space,park,52.222627,21.031668,25504,1,0,OpenStreetMap
+Skwer Mieczysława Fogga,open_space,park,52.213529,21.018961,2617,1,0,OpenStreetMap
+Skwer Oleandrów,open_space,park,52.215776,21.01928,3605,1,0,OpenStreetMap
+Park Mirowski,open_space,park,52.238299,20.999674,18680,1,0,OpenStreetMap
+Skwer Jerzego Janickiego,open_space,park,52.230086,21.033638,4097,1,0,OpenStreetMap
+Park Janiny Porazińskiej,open_space,park,52.232271,21.033514,21369,1,0,OpenStreetMap
+Park Odkrywców,open_space,park,52.241277,21.030107,3153,1,0,OpenStreetMap
+Skwer Alfonsa Grotowskiego,open_space,park,52.224458,20.996355,8222,1,0,OpenStreetMap
+Park Jazdów,open_space,park,52.219139,21.029296,23306,1,0,OpenStreetMap
+Park Agrykola,open_space,park,52.219483,21.032298,22965,1,0,OpenStreetMap
+Park Karola Beyera,open_space,park,52.2343,21.027512,14822,1,0,OpenStreetMap
+Skwer Anki Kowalskiej,open_space,park,52.234638,21.024983,4465,1,0,OpenStreetMap
+Ogród Zamoyskich,open_space,park,52.24218,21.005823,5780,1,0,OpenStreetMap
+Krajobrazy biocenotyczne,open_space,park,52.213423,21.000951,9813,1,0,OpenStreetMap
+Park Belwederski,open_space,park,52.212267,21.027505,5875,1,0,OpenStreetMap
+Park przy Porcie Czerniakowskim - Zakątek Nurogęsi,open_space,park,52.219843,21.046145,6676,1,0,OpenStreetMap
+Plac Piłsudskiego,open_space,plac,52.241151,21.012552,7676,1,0,OpenStreetMap
+Plac Konstytucji,open_space,plac,52.222355,21.016193,13420,1,0,OpenStreetMap
+Plac Grzybowski,open_space,plac,52.236148,21.003413,7589,1,0,OpenStreetMap
+Plac Małachowskiego,open_space,plac,52.238997,21.01205,7229,1,0,OpenStreetMap
+Skwer Batalionu AK „Miłosz”,open_space,plac,52.227498,21.02652,2317,1,0,OpenStreetMap
+Plac Jana Henryka Dąbrowskiego,open_space,plac,52.237098,21.00935,3002,1,0,OpenStreetMap
+Plac Defilad,open_space,plac,52.231761,21.005813,29610,1,0,OpenStreetMap
+Skwer Wolnego Słowa,open_space,plac,52.230564,21.020008,1756,1,0,OpenStreetMap
+Rynek Solecki,open_space,plac,52.231845,21.039767,1093,1,0,OpenStreetMap
+Skwer Martina Luthera Kinga,open_space,plac,52.232033,20.994868,1310,1,0,OpenStreetMap
+Plac Zbawiciela,open_space,plac,52.219858,21.017959,3751,1,0,OpenStreetMap
+Plac Politechniki,open_space,plac,52.219987,21.011805,5801,1,0,OpenStreetMap
+Plac Trzech Krzyży,open_space,plac,52.228709,21.022543,14274,1,0,OpenStreetMap
+Plac Na Rozdrożu,open_space,plac,52.219331,21.024625,15153,1,0,OpenStreetMap
+Plac Unii Lubelskiej,open_space,plac,52.213577,21.02167,5417,1,0,OpenStreetMap
+Plac Powstańców Warszawy,open_space,plac,52.234782,21.013698,9076,1,0,OpenStreetMap
+Plac Żelaznej Bramy,open_space,plac,52.239684,21.002752,6692,1,0,OpenStreetMap
+Plac Sokratesa Starynkiewicza,open_space,plac,52.225731,20.996027,3216,1,0,OpenStreetMap
+Plac Wielopole,open_space,plac,52.239306,21.000758,1824,1,0,OpenStreetMap
+Plac Pięciu Rogów,open_space,plac,52.232416,21.015232,1502,1,0,OpenStreetMap
+Plac Bankowy,open_space,plac,52.243111,21.002455,12530,1,0,OpenStreetMap
+Plac Zofii Wóycickiej,open_space,plac,52.235904,21.03127,1413,1,0,OpenStreetMap
+Plac Centralny,open_space,plac,52.232147,21.007919,10216,1,0,OpenStreetMap

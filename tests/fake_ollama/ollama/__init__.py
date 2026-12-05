@@ -4,14 +4,12 @@ from types import SimpleNamespace as NS
 
 PLAN = [
     [("set_threat", {"threat": "cruise"})],
-    [("report_group", {"location": "Plac Politechniki", "people": 120, "needs": ""})],
-    [("assign_evacuation", {"group_id": 1})],
-    [("broadcast_alert", {"group_id": 1, "language": "pl"})],
+    [("evacuate_group", {"location": "Plac Politechniki", "people": 120, "needs": ""})],
 ]
 
 
 class Client:
-    def chat(self, model, messages, tools=None, options=None):
+    def chat(self, model, messages, tools=None, options=None, **kwargs):
         n_tool_rounds = sum(1 for m in messages if isinstance(m, dict) and m.get("role") == "assistant"
                             and m.get("tool_calls"))
         if n_tool_rounds < len(PLAN):

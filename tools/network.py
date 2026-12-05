@@ -141,7 +141,7 @@ def set_router_online(router: str, online: bool) -> dict:
         if online:
             synced = conn.execute("UPDATE groups SET synced = 1 WHERE router_id = ? AND synced = 0",
                                   (rid,)).rowcount
-            conn.execute("UPDATE routers SET last_sync = datetime('now') WHERE id = ?", (rid,))
+            conn.execute("UPDATE routers SET last_sync = datetime('now','localtime') WHERE id = ?", (rid,))
         quota = conn.execute("SELECT COALESCE(SUM(quota), 0) q, COALESCE(SUM(used), 0) u FROM quotas "
                              "WHERE router_id = ?", (rid,)).fetchone()
     return {"router": rid, "online": online,

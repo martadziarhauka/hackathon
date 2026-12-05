@@ -6,7 +6,12 @@ import inspect
 import json
 import re
 
+from core.backup import backup
 from tools.contracts import TITLES, TOOLS
+
+# narzędzia, które zmieniają stan bazy → po nich automatyczna kopia zapasowa
+MUTATING = {"set_threat", "add_hazard", "report_shelter_status", "evacuate_group", "broadcast_alert",
+            "all_clear", "set_router_online", "register_person", "link_family"}
 
 _PY_TO_JSON = {str: "string", int: "integer", float: "number", bool: "boolean"}
 
@@ -46,6 +51,8 @@ BY_NAME = {f.__name__: f for f in TOOLS}
 
 def call_tool(name: str, args: dict) -> dict:
     """Wywołuje narzędzie; błędy zwraca jako wynik, żeby model mógł się poprawić."""
+    if name == "report_group":                 # stara nazwa → jedno narzędzie dla grup
+        name = "evacuate_group"
     fn = BY_NAME.get(name)
     if fn is None:
         return {"error": f"Nieznane narzędzie „{name}”. Dostępne: {', '.join(BY_NAME)}"}
@@ -66,9 +73,12 @@ def call_tool(name: str, args: dict) -> dict:
             pass
         clean[k] = v
     try:
-        return fn(**clean)
+        result = fn(**clean)
     except Exception as e:  # noqa: BLE001 – błąd trafia do modelu i do czarnej skrzynki
         return {"error": f"{type(e).__name__}: {e}"}
+    if name in MUTATING and not (isinstance(result, dict) and result.get("error")):
+        backup(name)
+    return result
 
 
 def title(name: str) -> str:

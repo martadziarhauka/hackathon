@@ -116,6 +116,13 @@ operator (IDE / Air)  ──ACP stdio──►  agent/acp_server.py
 - **Zatwierdzenie operatora** (`session/request_permission`) przed nadaniem komunikatu i odwołaniem alarmu.
 - **Czarna skrzynka**: każde zgłoszenie, wywołanie narzędzia (argumenty + wynik), zatwierdzenie i odpowiedź → `logs/blackbox.jsonl`.
 
+### Automatyczne kopie zapasowe (`core/backup.py`)
+- Kopia bazy powstaje przy starcie agenta i **po każdej zmianie stanu**: ogłoszenie alarmu, nowe zagrożenie, zmiana statusu schronu, ewakuacja grupy, komunikat, odwołanie alarmu, zmiana routera, rejestracja osób (najczęściej co 10 s; alarm i odwołanie – zawsze).
+- Kopia przez `sqlite3.backup` – spójna także podczas pracy; obok niej kopia czarnej skrzynki. Trzymamy 30 ostatnich kopii w `backups/`.
+- Przy starcie baza jest sprawdzana (`PRAGMA quick_check`); **uszkodzona baza jest automatycznie odtwarzana** z ostatniej dobrej kopii (stara trafia do `*.broken`). `--init-db` też najpierw robi kopię.
+- Ręcznie: `python main.py --backups` (lista), `python main.py --restore [plik]` (przywrócenie).
+- Czasy w bazie zapisujemy w czasie lokalnym (`datetime('now','localtime')`).
+
 ---
 
 ## Dane

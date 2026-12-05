@@ -27,12 +27,18 @@ from core.config import BBOX, DATA  # noqa: E402  (granice obszaru – zmieniać
 (DATA / "map").mkdir(parents=True, exist_ok=True)
 PL92 = 2180  # układ współrzędnych PL-1992 (metry)
 
+# Publiczne serwery OSM odrzucają (HTTP 406/403) zapytania z domyślnym User-Agentem –
+# przedstawiamy się nazwą projektu, jak wymaga polityka OSM
+ox.settings.http_user_agent = "LokalnyKoordynatorEwakuacji/1.0 (hackathon BEST Hacking League; PW student project)"
+ox.settings.http_referer = "https://github.com/martadziarhauka"
+ox.settings.requests_timeout = 90
+
 # Serwery Overpass (dane OSM) – jeśli główny nie odpowiada, próbujemy kolejnych
-OVERPASS_SERVERS = [
+OVERPASS_SERVERS = [                # pierwszy – ten, który odpowiadał najpewniej
+    "https://maps.mail.ru/osm/tools/overpass/api",
+    "https://overpass.private.coffee/api",
     "https://overpass-api.de/api",
     "https://overpass.kumi.systems/api",
-    "https://overpass.private.coffee/api",
-    "https://maps.mail.ru/osm/tools/overpass/api",
 ]
 
 
@@ -44,8 +50,9 @@ def with_fallback(fn, *args, **kwargs):
             return fn(*args, **kwargs)
         except Exception as e:  # noqa: BLE001
             msg = str(e)
-            if any(k in msg for k in ("Connection", "Max retries", "timed out", "429", "504", "502", "503", "responded", "runtime error")):
-                print(f"  serwer {url} nie odpowiada, próbuję następnego…")
+            if any(k in msg for k in ("Connection", "Max retries", "timed out", "429", "504", "502", "503", "responded", "runtime error",
+                                       "406", "403", "Not Acceptable", "Forbidden", "JSONDecode", "Expecting value")):
+                print(f"  serwer {url} odmówił ({msg[:120]}), próbuję następnego…")
                 last = e
                 continue
             raise
@@ -77,7 +84,7 @@ def _points(gdf, min_area_m2=0):
         "lat": proj.geometry.representative_point().to_crs(4326).y.round(6),
         "lon": proj.geometry.representative_point().to_crs(4326).x.round(6),
     }, index=gdf.index)
-    for col in ("addr:street", "addr:housenumber", "wheelchair"):
+    for col in ("addr:street", "addr:housenumber", "wheelchair", "access"):
         df[col] = gdf[col] if col in gdf else None
     return df[df["area_m2"] >= min_area_m2]
 
@@ -96,6 +103,14 @@ def download_shelters():
     gdf = _features({"parking": "underground"})
     if gdf is not None:
         park = _points(gdf)
+        # garaże prywatne (pod blokami, biurowcami) są zamknięte bramą – nie kierujemy tam ludzi
+        if "access" in park.columns:
+            private = park["access"].fillna("").astype(str).isin(["private", "no", "customers", "residents", "permit"])
+            print(f"  garaże podziemne: {len(park)}, w tym prywatne/zamknięte (pominięte): {int(private.sum())}")
+            park = park[~private].copy()
+        for col in ("addr:street", "addr:housenumber", "name"):
+            if col not in park.columns:
+                park[col] = None
         street = park["addr:street"].fillna("").astype(str)
         number = park["addr:housenumber"].fillna("").astype(str)
         fallback = ("Garaż podziemny " + street + " " + number).str.strip()

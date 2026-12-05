@@ -3,17 +3,21 @@ Wspólna konfiguracja projektu – JEDNO miejsce na granice obszaru, sektory i p
 Skrypty, mapa, demo i narzędzia biorą wartości stąd.
 Zmiana granic = zmiana tylko tutaj (i ponowne uruchomienie scripts/download_map.py).
 """
+import os
 from pathlib import Path
 
 # ── Katalogi ──────────────────────────────────────────────────────────────
 ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
-DB_PATH = DATA / "koordynator.db"
+DB_PATH = Path(os.environ.get("KOORDYNATOR_DB", DATA / "koordynator.db"))   # testy: osobna baza
 GRAPH_PATH = DATA / "map" / "area.graphml"
 GRAPH_CACHE = DATA / "map" / "graph_cache.pkl"
-LOGS = ROOT / "logs"
-OUTPUTS = ROOT / "outputs"          # komunikaty wizualne (HTML) i wyniki symulacji
+LOGS = Path(os.environ.get("KOORDYNATOR_LOGS", ROOT / "logs"))
+OUTPUTS = Path(os.environ.get("KOORDYNATOR_OUTPUTS", ROOT / "outputs"))          # komunikaty wizualne (HTML) i wyniki symulacji
 AUDIO = ROOT / "audio"
+BACKUP_DIR = Path(os.environ.get("KOORDYNATOR_BACKUPS", ROOT / "backups"))       # automatyczne kopie bazy (core/backup.py)
+BACKUP_KEEP = 30                    # ile ostatnich kopii trzymać
+BACKUP_MIN_INTERVAL_S = 10          # najczęściej co tyle sekund (alarm i odwołanie – zawsze)
 
 # ── Obszar: kampus PW / Pole Mokotowskie → Wisła (Powiśle, M2 CNK i Nowy Świat)
 # (lon_min, lat_min, lon_max, lat_max)
@@ -33,7 +37,8 @@ SECTORS = {
 
 # ── Lokalny model językowy ───────────────────────────────────────────────
 OLLAMA_MODEL = "qwen2.5:7b"
-OLLAMA_OPTIONS = {"temperature": 0.1}
+OLLAMA_OPTIONS = {"temperature": 0.1, "num_ctx": 8192}
+OLLAMA_KEEP_ALIVE = "2h"            # model zostaje w pamięci – bez 30–60 s ładowania przy każdym alarmie
 MAX_TOOL_ROUNDS = 8                 # ile razy z rzędu agent może wywołać narzędzia w jednej turze
 
 # ── Parametry modelu ewakuacji (ZAŁOŻENIA PROJEKTU – opisane w README) ────

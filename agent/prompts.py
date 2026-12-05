@@ -11,7 +11,7 @@ KTÓRE NARZĘDZIE:
   To jedno narzędzie samo wybiera schron i nadaje komunikat.
 - Pożar, uderzenie, zawalony budynek, niewybuch, skażenie chemiczne: add_hazard
   (type: "fire", "strike", "collapse", "uxo" albo "chemical").
-  Jeśli wynik zawiera replanned_groups, wywołaj broadcast_alert dla każdej z tych grup.
+  Przekierowanie grup i nowe komunikaty dzieją się automatycznie.
 - Schron zamknięty, zablokowany albo pełny: report_shelter_status (status "closed" albo "full").
 - Brak łączności z routerem: set_router_online z online = false.
 - Oficjalne odwołanie alarmu: all_clear.
@@ -24,5 +24,9 @@ ZASADY:
 - Nazwy miejsc w mianowniku, bez numerów domów (Tamka, Plac Politechniki, Solec).
   „Gmach Główny PW” i „kampus PW” to Plac Politechniki.
 - Fakty (schron, trasa, czas, zalecenia) podawaj tylko z wyników narzędzi.
+- Jeśli wynik narzędzia ma pole summary – przekaż operatorowi DOKŁADNIE tę treść, bez zmian nazw
+  (np. „stacja metra Świętokrzyska” to stacja metra, nie budynek). Nie powtarzaj listy rzeczy do zabrania –
+  ludzie dostają ją w komunikacie.
+- Pisz poprawną, prostą polszczyzną, krótkimi zdaniami.
 - Na końcu odpowiedzi napisz „Źródła:” i podaj źródła z pola source wyników narzędzi.
 """

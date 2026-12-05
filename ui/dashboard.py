@@ -14,7 +14,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import folium  # noqa: E402
 import streamlit as st  # noqa: E402
 import streamlit.components.v1 as components  # noqa: E402
-from folium.plugins import Fullscreen, HeatMap  # noqa: E402
+from folium.plugins import Fullscreen, HeatMap, MarkerCluster  # noqa: E402
 
 from agent.blackbox import tail  # noqa: E402
 from audio.templates import ICONS  # noqa: E402
@@ -117,9 +117,14 @@ with left:
     for c in critical:
         folium.CircleMarker([c["lat"], c["lon"]], radius=6, color="#555", fill=True,
                             tooltip=f"Infrastruktura krytyczna: {c['name']}").add_to(m)
+    # wolne garaże grupujemy w klastry (przy ~70 garażach mapa robi się nieczytelna);
+    # metro i schrony, w których coś się dzieje (zajęte, pełne, zamknięte), są widoczne zawsze
+    cluster = MarkerCluster(name="Wolne garaże podziemne", disableClusteringAtZoom=16,
+                            showCoverageOnHover=False, maxClusterRadius=45).add_to(m)
     for s in shelters:
         if s["type"] == "open_space":
             continue
+        quiet = s["kind"] == "parking" and s["occupancy"] == 0 and s["status"] == "open"
         fill = s["occupancy"] / s["capacity"] if s["capacity"] else 1
         col = "gray" if s["status"] == "closed" else "red" if fill >= 1 or s["status"] == "full" \
             else "orange" if fill > 0.7 else "green"
@@ -128,7 +133,8 @@ with left:
                       tooltip=f"{s['name']} – {s['occupancy']}/{s['capacity']} ({s['status']})"
                               + (f" – zgłoszenie: {s['note']}" if s.get("note") else "")
                               + (" ♿" if s["step_free"] else "")
-                              + (f" ⚠ blisko: {s['near_critical']}" if s["near_critical"] else "")).add_to(m)
+                              + (f" ⚠ blisko: {s['near_critical']}" if s["near_critical"] else "")
+                      ).add_to(cluster if quiet else m)
     palette = ["#1d3557", "#2a9d8f", "#e76f51", "#6a4c93", "#0077b6", "#f77f00", "#386641"]
     for g in groups:
         if g["status"] != "assigned":
@@ -142,6 +148,11 @@ with left:
         folium.Marker([g["lat"], g["lon"]], tooltip=tip[:300],
                       icon=folium.DivIcon(html=f"<div style='font-size:22px'>{marker}</div>")).add_to(m)
     components.html(fig.render(), height=map_height + 10)
+    st.caption("Legenda: 🟢🚇 metro / 🚗 garaż podziemny (zielony – wolne miejsca, pomarańczowy – >70%, czerwony – pełny, szary – zamknięty) · "
+               "kółko z liczbą – kilka wolnych garaży obok siebie (przybliż mapę) · 🔵📶 router sieci kryzysowej (szary – odcięty) · 👥 grupa ludzi · ♿ grupa z wózkiem · "
+               "⚪ infrastruktura krytyczna (Sejm, KPRM, dworce, mosty) – unikamy schronów w promieniu 300 m · "
+               "🔴 kółko – pożar/uderzenie, 🟣 – skażenie chemiczne · linia – trasa grupy · plama – tłok. "
+               "Najedź kursorem na znacznik, żeby zobaczyć szczegóły.")
 
 # ── Komunikaty wizualne (dla osób niesłyszących) ─────────────────────────
 with right:
