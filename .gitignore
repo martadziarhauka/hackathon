@@ -3,4 +3,5 @@
 __pycache__/
 *.pyc
 *.db
-.DS_Store
+.DS_Storescripts/cache/
+cache/

@@ -1,0 +1,43 @@
+name,type,lat,lon,capacity,source
+Rondo ONZ,underground,52.233073,20.998102,800,OpenStreetMap
+Politechnika,underground,52.218658,21.015303,800,OpenStreetMap
+Centrum,underground,52.231007,21.010186,800,OpenStreetMap
+Świętokrzyska,underground,52.235095,21.007899,800,OpenStreetMap
+Pole Mokotowskie,open_space,52.211982,21.00083,403152,OpenStreetMap
+Park im. Marszałka Edwarda Rydza-Śmigłego,open_space,52.228888,21.0392,138165,OpenStreetMap
+Łazienki Królewskie,open_space,52.212577,21.03392,371653,OpenStreetMap
+Park Ujazdowski,open_space,52.222209,21.025755,25645,OpenStreetMap
+Dolina Szwajcarska,open_space,52.222426,21.022268,4170,OpenStreetMap
+Park Świętokrzyski,open_space,52.233852,21.004756,18052,OpenStreetMap
+Park Wielkopolski,open_space,52.217877,20.994625,14660,OpenStreetMap
+Park na Książęcem,open_space,52.231698,21.028857,48428,OpenStreetMap
+Skwer Bohdana Wodiczko,open_space,52.235727,21.023507,6450,OpenStreetMap
+Park Tadeusza Mazowieckiego,open_space,52.222627,21.031668,25504,OpenStreetMap
+Skwer Mieczysława Fogga,open_space,52.213529,21.018961,2617,OpenStreetMap
+Skwer Oleandrów,open_space,52.215776,21.01928,3605,OpenStreetMap
+Skwer Jerzego Janickiego,open_space,52.230086,21.033638,4097,OpenStreetMap
+Park Janiny Porazińskiej,open_space,52.232271,21.033514,21369,OpenStreetMap
+Skwer Alfonsa Grotowskiego,open_space,52.224458,20.996355,8222,OpenStreetMap
+Park Jazdów,open_space,52.219139,21.029296,23306,OpenStreetMap
+Park Agrykola,open_space,52.219483,21.032298,22965,OpenStreetMap
+Park Karola Beyera,open_space,52.2343,21.027512,14822,OpenStreetMap
+Skwer Anki Kowalskiej,open_space,52.234638,21.024983,4465,OpenStreetMap
+Krajobrazy biocenotyczne,open_space,52.213423,21.000951,9813,OpenStreetMap
+Park Belwederski,open_space,52.212267,21.027505,5875,OpenStreetMap
+Plac Konstytucji,open_space,52.222355,21.016193,13420,OpenStreetMap
+Plac Grzybowski,open_space,52.236148,21.003413,7589,OpenStreetMap
+Skwer Batalionu AK „Miłosz”,open_space,52.227498,21.02652,2317,OpenStreetMap
+Plac Defilad,open_space,52.231761,21.005813,29610,OpenStreetMap
+Skwer Wolnego Słowa,open_space,52.230564,21.020008,1756,OpenStreetMap
+Rynek Solecki,open_space,52.231845,21.039767,1093,OpenStreetMap
+Skwer Martina Luthera Kinga,open_space,52.232033,20.994868,1310,OpenStreetMap
+Plac Zbawiciela,open_space,52.219858,21.017959,3751,OpenStreetMap
+Plac Politechniki,open_space,52.219987,21.011805,5801,OpenStreetMap
+Plac Trzech Krzyży,open_space,52.228709,21.022543,14274,OpenStreetMap
+Plac Na Rozdrożu,open_space,52.219331,21.024625,15153,OpenStreetMap
+Plac Unii Lubelskiej,open_space,52.213577,21.02167,5417,OpenStreetMap
+Plac Powstańców Warszawy,open_space,52.234782,21.013698,9076,OpenStreetMap
+Plac Sokratesa Starynkiewicza,open_space,52.225731,20.996027,3216,OpenStreetMap
+Plac Pięciu Rogów,open_space,52.232416,21.015232,1502,OpenStreetMap
+Plac Zofii Wóycickiej,open_space,52.235904,21.03127,1413,OpenStreetMap
+Plac Centralny,open_space,52.232147,21.007919,10216,OpenStreetMap
