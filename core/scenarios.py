@@ -56,13 +56,15 @@ THREATS = {
     },
 }
 
-# ── Skutki uderzenia (strefy zagrożenia) ──────────────────────────────────
+# ── Skutki uderzenia / strefy zagrożenia na mapie ─────────────────────────
 HAZARDS = {
-    "strike": {"label": "miejsce uderzenia", "default_radius_m": 200},
+    "strike": {"label": "miejsce ataku / uderzenia", "default_radius_m": 200},
     "fire": {"label": "pożar", "default_radius_m": 150},
     "collapse": {"label": "zawalony / uszkodzony budynek", "default_radius_m": 100},
     "uxo": {"label": "niewybuch / podejrzany przedmiot", "default_radius_m": 150},
-    "chemical": {"label": "skażenie chemiczne", "default_radius_m": 400},
+    "chemical": {"label": "skażenie chemiczne / gaz", "default_radius_m": 400},
+    "flood": {"label": "powódź / zalanie", "default_radius_m": 250},
+    "radiation": {"label": "zagrożenie radiacyjne", "default_radius_m": 500},
 }
 
 # ── Instrukcje krok po kroku (parafraza źródeł) ───────────────────────────

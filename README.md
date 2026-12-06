@@ -36,27 +36,24 @@ python scripts/install_acp.py      # dopisuje agenta do ~/.jetbrains/acp.json
 Potem w IDE: czat AI / Air → wybierz agenta **„Koordynator Ewakuacji”** (w razie potrzeby zrestartuj IDE).
 Przykład konfiguracji: `acp.json.example`. Agent komunikuje się po **stdio (JSON-RPC 2.0)**; ważne decyzje (komunikat do ludzi, odwołanie alarmu) operator zatwierdza w oknie IDE (`session/request_permission`).
 
-### Panel operatora (mapa na żywo)
+### Osobne panele WWW: Administrator i Zwykły Użytkownik (na żywo, wspólna baza SQLite)
+Panele są **całkowicie rozdzielone** (zwykły mieszkaniec nie widzi danych innych ludzi ani przycisków administratora), uruchamia się je na dwóch portach:
+
 ```bash
-streamlit run ui/dashboard.py
+# 1. Panel Administratora / Koordynatora (mapa całej dzielnicy, centrum dowodzenia, czarna skrzynka)
+streamlit run ui/dashboard.py --server.port 8501 --server.address 0.0.0.0
+
+# 2. Panel Mieszkańca / na komórkę (zgłaszanie zagrożeń, AI/algorytm, osobista mapa z kierunkiem, rejestracja)
+streamlit run ui/user_app.py --server.port 8502 --server.address 0.0.0.0
 ```
-Mapa schronów (kolor = zapełnienie), strefy zagrożenia, trasy grup, mapa cieplna tłoku, komunikat z piktogramami, rejestr rodzin, wyniki symulacji, czarna skrzynka.
+- **Panel Administratora (`:8501`, `ui/dashboard.py`):** mapa schronów, stref zagrożenia, animowanych kierunków ewakuacji (`AntPath`), mapa cieplna tłoku, centrum dowodzenia (czat AI + szybkie akcje), komunikaty z piktogramami, rejestr rodzin, lista mieszkańców z podziałem na plan standardowy vs plan AI, wyniki symulacji, czarna skrzynka.
+- **Panel Mieszkańca (`:8502`, `ui/user_app.py`):** działa z kodem z rejestracji (np. `?kod=SE01`) albo bez rejestracji. Użytkownik sam opisuje lub zgłasza zagrożenie, dostaje konkretną odpowiedź od lokalnego AI lub szybkiego algorytmu, widzi animowany kierunek do schronu na mapie i ma osobną zakładkę „Rejestracja (czas pokoju)”. Obie aplikacje synchronizują mapy automatycznie (co 3 s przy zmianie w bazie).
+- *Uwaga dot. mapy w prototypie:* silnik decyzyjny, graf ulic OSM (`data/map/area.graphml`), routing, baza SQLite, procedury i lokalny LLM działają w **100% offline**; jedynie tło kafelków wizualnych w przeglądarce korzysta z kafelków OSM (w docelowym wdrożeniu serwowane z lokalnego pliku MBTiles).
 
-### Osobista instrukcja w telefonie („Moja instrukcja”) i dwupoziomowe decyzje (plan z góry + AI)
-Mieszkańcy rejestrują się **przed kryzysem** (miejsce, piętro, winda, liczba osób, potrzeby: wózek, senior, dzieci oraz **wolny opis sytuacji zdrowotnej/życiowej**, np. *koncentrator tlenu na prąd, silna klaustrofobia w podziemiach, insulina w lodówce, pies przewodnik, 9. miesiąc ciąży*) – strona **„Rejestracja”**.
+### Dwupoziomowe decyzje (plan z góry + AI dla nietypowych przypadków)
+Mieszkańcy rejestrują się **przed kryzysem** (miejsce, piętro, winda, liczba osób, potrzeby: wózek, senior, dzieci oraz **wolny opis sytuacji zdrowotnej/życiowej**, np. *koncentrator tlenu na prąd, silna klaustrofobia w podziemiach, insulina w lodówce, pies przewodnik, 9. miesiąc ciąży*).
 - **Poziom 1 – algorytm deterministyczny (standardowe profile):** po ogłoszeniu alarmu (`set_threat`) system natychmiast wyznacza każdemu plan z góry i pilnuje pul miejsc (zero przepełnień, zero halucynacji).
-- **Poziom 2 – Lokalny Agent AI (nietypowe profile i konflikty):** dla osób z otwartym opisem chorób/sprzętu/ograniczeń (`list_complex_residents`, `get_resident_profile`) agent czyta profil + lokalne procedury (`data/procedures/szczegolne_potrzeby.md`), wykrywa sprzeczności (np. brak prądu vs koncentrator tlenu, klaustrofobia vs garaż podziemny, dym na klatce vs alarm) i zapisuje indywidualną instrukcję (`save_resident_advice`), która od razu pojawia się na telefonie w **„Mojej instrukcji”** (można ją wywołać zarówno z IDE/Air, jak i przyciskiem bezpośrednio na telefonie).
-
-Telefon łączy się z lokalnym punktem (np. laptopem w akademiku/osiedlu) przez **lokalną sieć Wi-Fi bez internetu** – adres „Network URL” wypisuje `streamlit run ui/dashboard.py` (np. `http://192.168.1.20:8501/Moja_instrukcja?kod=SE01`). Demo: 10 przykładowych mieszkańców (5 standardowych + 5 nietypowych profili dla AI) w `data/residents_demo.csv`.
-
-### Sieć kryzysowa: routery Wi-Fi i kwoty miejsc
-Telefony mieszkańców łączą się automatycznie z najbliższym routerem „sieci kryzysowej” (Wi-Fi bez internetu, zapisanej przy rejestracji) – po routerze agent wie, gdzie człowiek jest **teraz** (`data/routers.csv`).
-- **Routery nie podejmują decyzji** – decyduje jeden agent ze wspólną bazą, który od razu **rezerwuje miejsca** w schronach.
-- Przy ogłoszeniu alarmu sztab dzieli wolne miejsca na **kwoty** dla routerów (`QUOTA_SHARE` w `core/config.py`), reszta zostaje w puli sztabu.
-- **Router odcięty od sztabu** kieruje ludzi tylko w ramach własnej kwoty → schron nie może się przepełnić. Po odzyskaniu łączności przydziały offline są synchronizowane.
-- Router z łącznością może pożyczać miejsca z puli i z kwot innych routerów online.
-- Zasada: **zajęte miejsca + niewykorzystane kwoty ≤ pojemność schronu** (sprawdzana w panelu, zakładka „Sieć i kwoty miejsc”).
-- Narzędzia agenta: `set_router_online`, `router_status`. W panelu: przełączniki routerów w bocznym menu.
+- **Poziom 2 – Lokalny Agent AI (nietypowe profile i konflikty):** dla osób z otwartym opisem chorób/sprzętu/ograniczeń (`assess_personal_situation`, `list_complex_residents`, `get_resident_profile`) agent czyta profil + lokalne procedury (`data/procedures/szczegolne_potrzeby.md`, `rodzaje_zagrozen.md`), wykrywa sprzeczności (np. brak prądu vs koncentrator tlenu, klaustrofobia vs garaż podziemny, dym na klatce vs alarm, 69-latek na Hożej przy 4-min limicie) i zapisuje indywidualną instrukcję (`save_resident_advice`), widoczną od razu na telefonie. Demo: 10 przykładowych mieszkańców (5 standardowych + 5 nietypowych profili dla AI) w `data/residents_demo.csv`.
 
 ### Demo
 ```bash
@@ -99,9 +96,8 @@ operator (IDE / Air)  ──ACP stdio──►  agent/acp_server.py
 | `evacuate_group` | rejestruje grupę ludzi (miejsce, liczba, potrzeby), wybiera schron i trasę albo „zostań w budynku” / „uszczelnij pomieszczenie” i nadaje komunikat |
 | `broadcast_alert` | **samokontrola** → zatwierdzenie operatora → syrena + głos krok po kroku + piktogramy (PL/EN/UA) |
 | `find_shelters`, `get_status`, `what_to_take`, `get_procedure` | podgląd sytuacji oraz odczyt konkretnych plików i sekcji procedur z `data/procedures/*.md` |
-| `set_router_online`, `router_status` | zarządzanie łącznością routerów sieci kryzysowej i kwotami miejsc |
 | `all_clear` | odwołanie alarmu: wychodzenie **falami**, trasy omijające strefy zagrożenia |
-| `list_complex_residents`, `get_resident_profile`, `save_resident_advice` | indywidualna analiza AI nietypowych profili mieszkańców (wolny opis chorób, sprzętu na prąd, klaustrofobii, piętra) i zapis spersonalizowanego planu na telefon |
+| `assess_personal_situation`, `list_complex_residents`, `get_resident_profile`, `save_resident_advice` | indywidualna analiza AI nietypowych przypadków i zapytań mieszkańców (choroby, sprzęt na prąd, klaustrofobia, piętro, realny czas dojścia) oraz zapis spersonalizowanego planu i trasy na mapę |
 | `register_person`, `link_family`, `find_person`, `check_family`, `unaccompanied_minors` | łączenie rodzin |
 
 ### Jak agent wybiera schron (`tools/planner.py`)
@@ -178,9 +174,9 @@ Schron ul. Przykładowa 5,underground,schron,52.2200,21.0300,150,0,0,mapa PSP �
 | samokontrola + czarna skrzynka | |
 | odwołanie alarmu i wyjście falami | |
 | łączenie rodzin, dzieci bez opiekuna | |
-| sieć routerów Wi-Fi z kwotami miejsc i synchronizacją offline | |
-| osobista instrukcja w telefonie dla zarejestrowanych mieszkańców | |
-| symulacja „przed i po”, panel z mapą | |
+| dwupoziomowe decyzje: plan z góry + lokalne AI dla nietypowych profili | |
+| osobne panele WWW: Administrator (`:8501`) i Zwykły Użytkownik (`:8502`) z mapą na żywo | |
+| symulacja „przed i po” | |
 
 ## Struktura
 ```
@@ -189,7 +185,8 @@ agent/                  pętla LLM, serwer ACP, prompt, czarna skrzynka, opisy n
 tools/                  narzędzia agenta (contracts.py = lista), planner, routing
 core/                   konfiguracja, baza, geografia offline, zasady scenariuszy, zatwierdzanie
 audio/                  syrena, mowa (Piper / macOS say), szablony i piktogramy
-ui/dashboard.py         panel operatora (Streamlit)
+ui/dashboard.py         panel administratora (Streamlit, port 8501)
+ui/user_app.py          osobny panel zwykłego użytkownika + rejestracja (Streamlit, port 8502)
 scripts/                pobieranie danych, demo, symulacja, instalacja acp.json
 data/                   dane, procedury ze źródłami, scenariusze
 tests/                  test protokołu ACP z atrapą modelu

@@ -75,17 +75,17 @@ def test_no_shelter_overfilled():
     assert not over, [dict(r) for r in over]
 
 
-# ── 5. Kwoty routerów: zajęte + niewykorzystane kwoty ≤ pojemność (offline nikt nie przepełni) ──
-def test_router_quotas_never_exceed_capacity():
+# ── 5. Przekierowanie po zamknięciu schronu zwalnia jego obłożenie i nie przepełnia innych ──
+def test_replan_releases_occupancy_cleanly():
     _fresh()
-    for place in ["Plac Politechniki", "Tamka", "Nowy Świat"]:
-        ev.evacuate_group(place, 250)
+    res = ev.evacuate_group("Plac Politechniki", 120)
+    old_shelter = res["groups"][0]["shelter"]
+    ev.report_shelter_status(old_shelter, "closed", "test blokady")
     with get_conn() as conn:
-        bad = conn.execute("""
-            SELECT s.name, s.occupancy, s.capacity, COALESCE(SUM(q.quota - q.used), 0) AS free_quota
-            FROM shelters s LEFT JOIN quotas q ON q.shelter_id = s.id
-            GROUP BY s.id HAVING s.occupancy + free_quota > s.capacity""").fetchall()
-    assert not bad, [dict(r) for r in bad]
+        over = conn.execute("SELECT name, occupancy, capacity FROM shelters WHERE occupancy > capacity OR occupancy < 0").fetchall()
+        old_occ = conn.execute("SELECT occupancy FROM shelters WHERE name = ?", (old_shelter,)).fetchone()["occupancy"]
+    assert not over, [dict(r) for r in over]
+    assert old_occ == 0, f"zamknięty schron nadal ma {old_occ} przypisanych osób"
 
 
 # ── 6. Trasy omijają strefę pożaru (poza strefą, w której grupa już stoi) ──
@@ -158,23 +158,21 @@ def test_get_procedure_returns_file_and_section():
     assert catalog["found"] and len(catalog["procedures"]) >= 4, catalog
 
 
-# ── 11. Zwrot kwoty przy przeliczeniu oraz brak fałszywego occupancy_after dla routera offline ──
-def test_quota_refund_and_real_occupancy_after():
-    from tools.network import set_router_online
-    from tools.residents import connect_resident
+# ── 11. Zgłoszenie zagrożenia przez użytkownika przelicza trasę i zmienia sygnaturę mapy ──
+def test_user_hazard_triggers_live_reroute_and_fingerprint():
+    from core.db import db_fingerprint
+    from tools.residents import assess_personal_situation
     _fresh()
+    fp0 = db_fingerprint()
+    res = assess_personal_situation("Tamka", "drone", "zdrowa osoba")
+    fp1 = db_fingerprint()
+    assert fp1 != fp0 and res["group_id"] and res["shelter"] and len(res["route"]) >= 2, res
+    ev.add_hazard("chemical", "Solec", 400, "test")
+    fp2 = db_fingerprint()
+    assert fp2 != fp1
     with get_conn() as conn:
-        used_before = conn.execute("SELECT COALESCE(SUM(used), 0) FROM quotas").fetchone()[0]
-    assert used_before > 0
-    # mieszkaniec PW01 przechodzi na inny router → stara kwota wraca, niezmiennik nadal zachowany
-    connect_resident("PW01", "TAMKA")
-    set_router_online("TAMKA", False)
-    with get_conn() as conn:
-        bad = conn.execute("""
-            SELECT s.name, s.occupancy, s.capacity, COALESCE(SUM(q.quota - q.used), 0) AS free_quota
-            FROM shelters s LEFT JOIN quotas q ON q.shelter_id = s.id
-            GROUP BY s.id HAVING s.occupancy + free_quota > s.capacity""").fetchall()
-    assert not bad, [dict(r) for r in bad]
+        g = dict(conn.execute("SELECT decision, shelter_id FROM groups WHERE id = ?", (res["group_id"],)).fetchone())
+    assert g["decision"] == "stay_sealed" and g["shelter_id"] is None, g
 
 
 # ── 12. Tłumaczenia EN/UK dla ostrzeżenia w strefie i all_clear + None w tool_registry ──
@@ -253,6 +251,40 @@ def test_assess_personal_situation_and_threat_matrix():
     # powódź → move_upstairs (zakaz piwnic)
     r4 = assess_personal_situation("Wioślarska", "powódź", "woda zalewa parter")
     assert r4["recommended_decision"] == "move_upstairs", r4
+
+
+# ── 15. Geometria tras: żaden odcinek trasy NIE przechodzi przez koło pożaru/gazu + trasa ucieczki z pożaru ──
+def test_no_route_segment_clips_fire_or_gas_and_fire_escape_route():
+    from core.geo import haversine_m
+    from tools.residents import assess_personal_situation
+    from tools.routing import _point_to_segment_m
+    _fresh(threat="drone")
+    # dodaj pożar i skażenie chemiczne na środku obszaru
+    ev.add_hazard("fire", "Koszykowa", 180, "pożar test")
+    ev.add_hazard("chemical", "Solec", 350, "wyciek gazu test")
+    for place in ["Plac Politechniki", "Nowowiejska", "Plac Konstytucji", "Hoża", "Nowy Świat", "Tamka"]:
+        ev.evacuate_group(place, 50)
+    with get_conn() as conn:
+        hazards = [dict(r) for r in conn.execute("SELECT * FROM hazards WHERE active = 1")]
+        for g in conn.execute("SELECT * FROM groups WHERE status = 'assigned' AND route != '[]'"):
+            pts = json.loads(g["route"])
+            start_lat, start_lon = pts[0]
+            for (lat1, lon1), (lat2, lon2) in zip(pts, pts[1:]):
+                for h in hazards:
+                    # jeśli grupa nie startowała w pożarze (a w gazie nigdy nie może iść), żaden odcinek nie może przeciąć koła!
+                    if h["type"] != "chemical" and haversine_m(start_lat, start_lon, h["lat"], h["lon"]) <= h["radius_m"]:
+                        continue
+                    d = _point_to_segment_m(h["lat"], h["lon"], lat1, lon1, lat2, lon2)
+                    assert d > h["radius_m"] - 1.0, (
+                        f"Trasa grupy {g['id']} ({g['location']}) przecina {h['type']} ({h['location']}): "
+                        f"d={d:.1f} m <= r={h['radius_m']} m"
+                    )
+    # ewakuacja z pożaru budynku (bez dymu na klatce) wyznacza konkretną trasę ucieczki POZA koło pożaru
+    esc = assess_personal_situation("Koszykowa", "pożar", "pali się parter, schody wolne")
+    assert esc["recommended_decision"] == "evacuate_outside", esc
+    assert esc["route"] and len(esc["route"]) >= 2 and esc["shelter"], esc
+    end_lat, end_lon = esc["route"][-1]
+    assert all(haversine_m(end_lat, end_lon, h["lat"], h["lon"]) > h["radius_m"] for h in hazards), esc
 
 
 if __name__ == "__main__":

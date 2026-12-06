@@ -20,7 +20,7 @@ from folium.plugins import AntPath, Fullscreen, HeatMap, MarkerCluster  # noqa: 
 
 from agent.blackbox import tail  # noqa: E402
 from audio.templates import ICONS  # noqa: E402
-from core.config import MAP_CENTER, MAP_ZOOM, OUTPUTS  # noqa: E402
+from core.config import CHEMICAL_UNDERGROUND_BAN_FACTOR, MAP_CENTER, MAP_ZOOM, OUTPUTS  # noqa: E402
 from core.db import db_fingerprint, ensure_db, get_conn, init_db  # noqa: E402
 from core.geo import all_places  # noqa: E402
 from core.scenarios import HAZARDS, THREATS  # noqa: E402
@@ -31,9 +31,10 @@ from tools.planner import shelter_problems  # noqa: E402
 st.set_page_config(page_title="Panel Administratora – Koordynator Ewakuacji", page_icon="🚨", layout="wide")
 ensure_db()
 
-HAZARD_COLORS = {"strike": "#1b1b1b", "fire": "#e63946", "collapse": "#8d6e63", "uxo": "#f4a261",
-                 "chemical": "#7b2cbf"}
-HAZARD_ICONS = {"strike": "💥", "fire": "🔥", "collapse": "🏚️", "uxo": "💣", "chemical": "☣️"}
+HAZARD_COLORS = {"strike": "#d00000", "fire": "#e63946", "collapse": "#8d6e63", "uxo": "#f4a261",
+                 "chemical": "#7b2cbf", "flood": "#0096c7", "radiation": "#eab308"}
+HAZARD_ICONS = {"strike": "💥", "fire": "🔥", "collapse": "🏚️", "uxo": "💣",
+                "chemical": "☣️", "flood": "🌊", "radiation": "☢️"}
 PHASE = {"alarm": ("ALARM", "#d00000"), "all_clear": ("ALARM ODWOŁANY", "#2b9348"), "none": ("SPOKÓJ", "#457b9d")}
 
 
@@ -71,8 +72,6 @@ hazards = q("SELECT * FROM hazards WHERE active = 1")
 groups = q("SELECT * FROM groups")
 critical = q("SELECT * FROM critical_sites")
 broadcasts = q("SELECT * FROM broadcasts ORDER BY id DESC LIMIT 20")
-routers = q("""SELECT r.*, COALESCE(SUM(qu.quota), 0) quota, COALESCE(SUM(qu.used), 0) used
-               FROM routers r LEFT JOIN quotas qu ON qu.router_id = r.id GROUP BY r.id ORDER BY r.name""")
 
 # ── Nagłówek ──────────────────────────────────────────────────────────────
 label, color = PHASE.get(alert["phase"], PHASE["none"])
@@ -83,10 +82,10 @@ st.markdown(f"<div style='background:{color};color:white;padding:14px 20px;borde
             f"{('– ' + html.escape(threat)) if threat else ''}{outage}</div>",
             unsafe_allow_html=True)
 
-in_shelters = sum(g["people"] for g in groups if g["decision"] == "shelter" and g["status"] == "assigned")
-stay = sum(g["people"] for g in groups if g["decision"] in ("stay_in_place", "stay_sealed") and g["status"] == "assigned")
+in_shelters = sum(g["people"] for g in groups if g["decision"] in ("shelter", "evacuate_outside") and g["status"] == "assigned")
+stay = sum(g["people"] for g in groups if g["decision"] in ("stay_in_place", "stay_sealed", "move_upstairs") and g["status"] == "assigned")
 c1, c2, c3, c4 = st.columns(4)
-c1.metric("Osoby kierowane do schronów", in_shelters)
+c1.metric("Osoby ewakuowane (na mapie)", in_shelters)
 c2.metric("Osoby: zostań w budynku", stay)
 c3.metric("Aktywne strefy zagrożenia", len(hazards))
 full = sum(1 for s in shelters if s["type"] != "open_space" and (s["status"] != "open" or s["occupancy"] >= s["capacity"]))
@@ -132,17 +131,22 @@ with st.expander("⚡ Panel Administratora – zgłaszanie zagrożeń, alarm i c
                 st.caption("Wywołane narzędzia: " + " → ".join(last_ai["calls"]))
 
     with act_alarm:
-        a1, a2, a3, a4 = st.columns([2, 1, 1, 1])
+        a1, a2, a3, a4 = st.columns([2, 2, 1, 1])
         th_choice = a1.selectbox("Rodzaj zagrożenia", list(THREATS),
                                  format_func=lambda k: f"{THREATS[k]['label']} (limit {THREATS[k]['time_budget_min']} min)")
-        outage_chk = a2.checkbox("Brak prądu (blackout)", value=bool(alert["power_outage"]))
-        if a3.button("🚨 Ogłoś alarm", type="primary", use_container_width=True):
+        atk_loc = a2.selectbox("Teren zaatakowany (zaznaczy koło na mapie)",
+                               ["(cała dzielnica – bez punktu)"] + place_names())
+        outage_chk = a3.checkbox("Brak prądu", value=bool(alert["power_outage"]))
+        if a4.button("🚨 Ogłoś alarm", type="primary", use_container_width=True):
             _with_auto_approve(set_threat, th_choice, outage_chk)
+            if atk_loc != "(cała dzielnica – bez punktu)":
+                _with_auto_approve(add_hazard, "strike", atk_loc, 200, f"teren zaatakowany ({THREATS[th_choice]['label']})")
             st.rerun()
-        if a4.button("✅ Odwołaj alarm", use_container_width=True):
+        b1, b2 = st.columns(2)
+        if b1.button("✅ Odwołaj alarm", use_container_width=True):
             _with_auto_approve(all_clear)
             st.rerun()
-        if st.button("🔄 Resetuj bazę demo do stanu początkowego"):
+        if b2.button("🔄 Resetuj bazę demo do stanu początkowego", use_container_width=True):
             init_db()
             st.session_state.pop("admin_ai_last", None)
             st.rerun()
@@ -204,15 +208,6 @@ live_sync = st.sidebar.checkbox("⚡ Odświeżaj mapę na żywo (co 3 s przy zmi
 if st.sidebar.button("🔄 Odśwież teraz"):
     st.rerun()
 
-st.sidebar.header("Sieć kryzysowa (punkty / routery)")
-st.sidebar.caption("Wyłącz łączność punktu, żeby pokazać pracę na puli miejsc bez centrali.")
-for rt in routers:
-    on = st.sidebar.toggle(f"📶 {rt['name']}", value=bool(rt["online"]), key=f"rt_{rt['id']}")
-    if on != bool(rt["online"]):
-        from tools.network import set_router_online
-        set_router_online(rt["id"], on)
-        st.rerun()
-
 if side_by_side:
     left, right = st.columns([3, 2])
 else:
@@ -236,25 +231,27 @@ with left:
     if heat:
         HeatMap(heat, radius=12, blur=10, name="Tłok na ulicach").add_to(m)
 
-    # strefy zagrożenia (koło + wyraźna ikona w środku)
+    # strefy zagrożenia (koło ZAKAZ PRZEJŚCIA + wyraźna ikona w środku)
     for h in hazards:
         hcol = HAZARD_COLORS.get(h["type"], "red")
-        hlab = f"{HAZARDS[h['type']]['label']}: {h['location']} (promień {int(h['radius_m'])} m)"
+        hlab = f"⛔ ZAKAZ PRZEJŚCIA – {HAZARDS[h['type']]['label']}: {h['location']} (promień {int(h['radius_m'])} m)"
         if h.get("description"):
             hlab += f" – {h['description']}"
-        folium.Circle([h["lat"], h["lon"]], radius=h["radius_m"], color=hcol, weight=3,
-                      fill=True, fill_opacity=0.35, tooltip=hlab).add_to(m)
+        if h["type"] == "chemical":
+            folium.Circle(
+                [h["lat"], h["lon"]],
+                radius=h["radius_m"] * CHEMICAL_UNDERGROUND_BAN_FACTOR,
+                color="#7b2cbf", weight=2, dash_array="8 8", fill=True, fill_opacity=0.07,
+                tooltip=f"Strefa zakazu podziemi i piwnic (skażenie – {h['location']})",
+            ).add_to(m)
+        folium.Circle([h["lat"], h["lon"]], radius=h["radius_m"], color=hcol, weight=3, dash_array="6 4",
+                      fill=True, fill_opacity=0.38, tooltip=hlab).add_to(m)
         folium.Marker(
             [h["lat"], h["lon"]], tooltip=hlab,
             icon=folium.DivIcon(html=f"<div style='font-size:24px;text-shadow:0 0 4px #fff'>"
                                      f"{HAZARD_ICONS.get(h['type'], '⚠️')}</div>"),
         ).add_to(m)
 
-    for rt in routers:
-        folium.Marker([rt["lat"], rt["lon"]],
-                      icon=folium.Icon(color="darkblue" if rt["online"] else "lightgray", icon="wifi", prefix="fa"),
-                      tooltip=f"Punkt {rt['name']} – {'online' if rt['online'] else 'ODCIĘTY'} – "
-                              f"pula {rt['used']}/{rt['quota']}").add_to(m)
     for c in critical:
         folium.CircleMarker([c["lat"], c["lon"]], radius=6, color="#555", fill=True,
                             tooltip=f"Infrastruktura krytyczna: {c['name']}").add_to(m)
@@ -281,37 +278,54 @@ with left:
                               + (f" ⚠ blisko: {s['near_critical']}" if s["near_critical"] else "")
                       ).add_to(cluster if quiet else m)
 
-    # grupy i animowane kierunki ewakuacji (AntPath pokazuje kierunek marszu od grupy do schronu)
+    # grupy i animowane kierunki ewakuacji (AntPath ściśle omija strefy zagrożenia)
     palette = ["#0077b6", "#2a9d8f", "#e76f51", "#6a4c93", "#d62828", "#f77f00", "#386641"]
     for g in groups:
         if g["status"] != "assigned":
             continue
-        col = palette[(g["shelter_id"] or g["id"]) % len(palette)]
+        col = "#e85d04" if g["decision"] == "evacuate_outside" else palette[(g["shelter_id"] or g["id"]) % len(palette)]
         route = json.loads(g["route"] or "[]")
         sh = shelter_by_id.get(g["shelter_id"]) if g["shelter_id"] else None
-        sh_name = sh["name"] if sh else "zostań w budynku"
+        sh_name = sh["name"] if sh else ("bezpieczna strefa poza pożarem" if g["decision"] == "evacuate_outside" else g["decision"])
         if route and len(route) >= 2:
             AntPath(
                 locations=route,
                 color=col,
-                pulse_color="#ffffff",
+                pulse_color="#ffd60a",
                 weight=6,
-                opacity=0.85,
-                delay=700,
+                opacity=0.9,
+                delay=650,
                 dash_array=[12, 20],
-                tooltip=f"Kierunek: {g['location']} → {sh_name} ({g['people']} os., ok. {g['walk_min']} min)",
+                tooltip=f"EWAKUACJA: {g['location']} → {sh_name} ({g['people']} os., ok. {g['walk_min']} min)",
             ).add_to(m)
-        marker = "♿" if g["step_free"] else ("🔒" if g["decision"] == "stay_sealed" else
-                                            "🏠" if g["decision"] == "stay_in_place" else "👥")
+            if g["decision"] == "evacuate_outside":
+                folium.Marker(
+                    route[-1],
+                    tooltip=f"CEL EWAKUACJI (poza pożarem): grupa #{g['id']}",
+                    icon=folium.Icon(color="green", icon="flag", prefix="fa"),
+                ).add_to(m)
+        badge_map = {
+            "shelter": ("♿ EWAKUACJA" if g["step_free"] else "🚶 EWAKUACJA", col),
+            "evacuate_outside": ("🏃 UCIECZKA", "#e85d04"),
+            "stay_sealed": ("🔒 USZCZELNIJ", "#7b2cbf"),
+            "stay_in_place": ("🏠 ZOSTAŃ", "#457b9d"),
+            "move_upstairs": ("⬆️ WYŻSZE PIĘTRO", "#0077b6"),
+        }
+        badge_txt, badge_bg = badge_map.get(g["decision"], ("👥 GRUPA", "#333"))
         tip = f"#{g['id']} {g['location']} ({g['people']} os.) → {sh_name}: {g['reason'] or ''}"
-        folium.Marker([g["lat"], g["lon"]], tooltip=tip[:300],
-                      icon=folium.DivIcon(html=f"<div style='font-size:22px;text-shadow:0 0 3px #fff'>{marker}</div>")
-                      ).add_to(m)
+        folium.Marker(
+            [g["lat"], g["lon"]], tooltip=tip[:300],
+            icon=folium.DivIcon(
+                html=f"<div style='background:{badge_bg};color:#fff;padding:2px 6px;border-radius:10px;"
+                     f"font-size:11px;font-weight:800;white-space:nowrap;border:2px solid #fff;"
+                     f"box-shadow:0 1px 4px rgba(0,0,0,.4)'>{badge_txt} ({g['people']})</div>"
+            ),
+        ).add_to(m)
 
     components.html(fig.render(), height=map_height + 10)
-    st.caption("Legenda: animowane linie = kierunek marszu do schronu · 🔥/☣️/💥 = strefy zagrożenia · "
-               "🟢🚇 metro / 🚗 garaż (zielony – wolny, pomarańczowy >70%, czerwony – pełny, szary – zamknięty, czarny – w strefie) · "
-               "👥 grupa do schronu · ♿ wózek · 🏠 zostań w budynku · 🔒 uszczelnij · 🔵📶 punkt sieci.")
+    st.caption("Legenda: animowane linie = kierunek ewakuacji (omija wszystkie koła zagrożeń!) · "
+               "⛔ 🔥/☣️/💥 = strefy ZAKAZ PRZEJŚCIA (fioletowy przerywany pierścień = zakaz podziemi przy gazie) · "
+               "🚶/♿/🏃 = ewakuacja w toku · 🏠 = zostań w budynku · 🔒 = uszczelnij · ⬆️ = wyższe piętro.")
 
 # ── Komunikaty wizualne (dla osób niesłyszących) ─────────────────────────
 with right:
@@ -343,8 +357,8 @@ with right:
         st.write(f"**#{b['id']}** {b['created_at'][11:16]} · {b['sector']} · {b['kind']} – {b['text'][:110]}…")
 
 # ── Zakładki szczegółowe ──────────────────────────────────────────────────
-t1, t2, t5, t6, t3, t4 = st.tabs(["Schrony", "Rodziny", "Mieszkańcy (instrukcje w telefonach)",
-                                  "Sieć i pule miejsc", "Symulacja „przed i po”", "Czarna skrzynka"])
+t1, t2, t5, t3, t4 = st.tabs(["Schrony", "Rodziny", "Mieszkańcy (instrukcje w telefonach)",
+                              "Symulacja „przed i po”", "Czarna skrzynka"])
 with t1:
     st.dataframe([{"schron": s["name"], "rodzaj": s["kind"], "zapełnienie": f"{s['occupancy']}/{s['capacity']}",
                    "status": s["status"], "bez schodów": "tak" if s["step_free"] else "nie",
@@ -380,19 +394,6 @@ with t5:
                 st.markdown(f"**{r_row['code']} – {r_row['name']}** (`{adv.get('decision')}`): {adv.get('summary')}")
                 for st_txt in adv.get("steps") or []:
                     st.write(f"- {st_txt}")
-with t6:
-    st.caption("Każdy punkt dostaje pulę miejsc w pobliskich schronach. Zasada: zajęte miejsca + niewykorzystane pule ≤ pojemność.")
-    st.dataframe([{"punkt": r_row["name"], "łączność": "🟢" if r_row["online"] else "🔴 odcięty",
-                   "pula": r_row["quota"], "wykorzystano": r_row["used"],
-                   "ostatnia synchronizacja": r_row["last_sync"] or "-"} for r_row in routers], use_container_width=True)
-    st.dataframe(q("""SELECT r.name AS punkt, s.name AS schron, qu.quota AS pula, qu.used AS wykorzystano
-                      FROM quotas qu JOIN routers r ON r.id = qu.router_id JOIN shelters s ON s.id = qu.shelter_id
-                      ORDER BY r.name, s.name"""), use_container_width=True)
-    check = q("""SELECT s.name, s.capacity, s.occupancy,
-                        COALESCE((SELECT SUM(quota - used) FROM quotas qq WHERE qq.shelter_id = s.id), 0) AS reserved
-                 FROM shelters s WHERE s.type != 'open_space'""")
-    ok = all(c["occupancy"] + c["reserved"] <= c["capacity"] for c in check)
-    (st.success if ok else st.error)("Zasada bez przepełnień: " + ("spełniona ✅" if ok else "NARUSZONA ❌"))
 with t3:
     sim = OUTPUTS / "simulation.json"
     if sim.exists():

@@ -11,7 +11,7 @@ from tools.contracts import TITLES, TOOLS
 
 # narzędzia, które zmieniają stan bazy → po nich automatyczna kopia zapasowa
 MUTATING = {"set_threat", "add_hazard", "report_shelter_status", "evacuate_group", "broadcast_alert",
-            "all_clear", "set_router_online", "register_person", "link_family", "save_resident_advice"}
+            "all_clear", "register_person", "link_family", "save_resident_advice"}
 
 _PY_TO_JSON = {str: "string", int: "integer", float: "number", bool: "boolean"}
 

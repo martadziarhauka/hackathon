@@ -43,6 +43,22 @@ def _load_graph() -> nx.DiGraph:
     return G
 
 
+def _point_to_segment_m(plat: float, plon: float, lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Dokładna odległość [m] punktu od odcinka (lokalna projekcja metryczna)."""
+    cos_lat = math.cos(math.radians(plat))
+    m_lat = 111_132.0
+    m_lon = 111_320.0 * cos_lat
+    x1, y1 = (lon1 - plon) * m_lon, (lat1 - plat) * m_lat
+    x2, y2 = (lon2 - plon) * m_lon, (lat2 - plat) * m_lat
+    dx, dy = x2 - x1, y2 - y1
+    seg_len2 = dx * dx + dy * dy
+    if seg_len2 <= 1e-9:
+        return math.hypot(x1, y1)
+    t = max(0.0, min(1.0, -(x1 * dx + y1 * dy) / seg_len2))
+    px, py = x1 + t * dx, y1 + t * dy
+    return math.hypot(px, py)
+
+
 class Router:
     def __init__(self):
         self.G = _load_graph()
@@ -53,6 +69,9 @@ class Router:
         self.blocked: dict[tuple[str, str], set] = {}    # odcinek → id stref zagrożenia
         self._edge_mid = {(u, v): ((self.G.nodes[u]["lat"] + self.G.nodes[v]["lat"]) / 2,
                                    (self.G.nodes[u]["lon"] + self.G.nodes[v]["lon"]) / 2)
+                          for u, v in self.G.edges}
+        self._edge_seg = {(u, v): (self.G.nodes[u]["lat"], self.G.nodes[u]["lon"],
+                                   self.G.nodes[v]["lat"], self.G.nodes[v]["lon"])
                           for u, v in self.G.edges}
 
     # ── Punkty ────────────────────────────────────────────────────────────
@@ -66,18 +85,23 @@ class Router:
         return d["lat"], d["lon"]
 
     # ── Strefy zagrożenia ─────────────────────────────────────────────────
-    def set_hazards(self, hazards: list[dict]) -> None:
-        """hazards: [{'id', 'lat', 'lon', 'radius_m'}, ...] – blokuje odcinki w tych strefach."""
+    def set_hazards(self, hazards: list[dict], margin_m: float = 5.0) -> None:
+        """hazards: [{'id', 'lat', 'lon', 'radius_m'}, ...] – blokuje WSZYSTKIE odcinki
+        przecinające koło zagrożenia (dokładna odległość punkt–odcinek + bufor bezpieczeństwa)."""
         self.blocked = {}
         for i, h in enumerate(hazards):
             hid = h.get("id", f"h{i}")
-            # szybkie zawężenie prostokątem, potem dokładna odległość
-            dlat = h["radius_m"] / 111_000
-            dlon = dlat / math.cos(math.radians(h["lat"]))
-            for e, (mlat, mlon) in self._edge_mid.items():
-                if abs(mlat - h["lat"]) <= dlat and abs(mlon - h["lon"]) <= dlon:
-                    if haversine_m(mlat, mlon, h["lat"], h["lon"]) <= h["radius_m"]:
-                        self.blocked.setdefault(e, set()).add(hid)
+            hlat, hlon = h["lat"], h["lon"]
+            eff_r = float(h["radius_m"]) + margin_m
+            # szybkie zawężenie prostokątem z zapasem na długość odcinka
+            dlat = (eff_r + 350.0) / 111_000
+            dlon = dlat / math.cos(math.radians(hlat))
+            for e, (lat1, lon1, lat2, lon2) in self._edge_seg.items():
+                if (max(lat1, lat2) < hlat - dlat or min(lat1, lat2) > hlat + dlat
+                        or max(lon1, lon2) < hlon - dlon or min(lon1, lon2) > hlon + dlon):
+                    continue
+                if _point_to_segment_m(hlat, hlon, lat1, lon1, lat2, lon2) <= eff_r:
+                    self.blocked.setdefault(e, set()).add(hid)
 
     def in_hazard(self, lat: float, lon: float, hazards: list[dict]) -> dict | None:
         for h in hazards:
@@ -87,7 +111,8 @@ class Router:
 
     def hazards_at(self, lat: float, lon: float, hazards: list[dict]) -> set:
         return {h.get("id") for h in hazards
-                if haversine_m(lat, lon, h["lat"], h["lon"]) <= h["radius_m"]}
+                if h.get("type") not in ("chemical", "radiation")
+                and haversine_m(lat, lon, h["lat"], h["lon"]) <= h["radius_m"]}
 
     # ── Obciążenie (tłok) ─────────────────────────────────────────────────
     def add_load(self, path: list[str], people: int) -> None:
@@ -145,19 +170,56 @@ class Router:
         return out
 
     def path_crosses(self, path: list[str], hazards: list[dict]) -> dict | None:
-        """Czy trasa wchodzi w strefę zagrożenia (samokontrola).
-        Strefy, w których trasa się zaczyna, są pomijane – z nich trzeba wyjść."""
+        """Czy jakikolwiek odcinek lub węzeł trasy przecina koło strefy zagrożenia (samokontrola).
+        Strefy, w których trasa się zaczyna, są pomijane (poza skażeniem chemicznym – tam zakaz ruchu)."""
         if not path:
             return None
-        start = self.hazards_at(*self.coords(path[0]), hazards)
-        for n in path:
-            lat, lon = self.coords(n)
+        start_lat, start_lon = self.coords(path[0])
+        start = {h.get("id") for h in hazards
+                 if h.get("type") != "chemical"
+                 and haversine_m(start_lat, start_lon, h["lat"], h["lon"]) <= h["radius_m"]}
+        if len(path) == 1:
             for h in hazards:
                 if h.get("id") in start:
                     continue
-                if haversine_m(lat, lon, h["lat"], h["lon"]) <= h["radius_m"]:
+                if haversine_m(start_lat, start_lon, h["lat"], h["lon"]) <= h["radius_m"]:
+                    return h
+            return None
+        for u, v in zip(path, path[1:]):
+            lat1, lon1 = self.coords(u)
+            lat2, lon2 = self.coords(v)
+            for h in hazards:
+                if h.get("id") in start:
+                    continue
+                if _point_to_segment_m(h["lat"], h["lon"], lat1, lon1, lat2, lon2) <= h["radius_m"]:
                     return h
         return None
+
+    def escape_route_outside(self, lat: float, lon: float, hazards: list[dict],
+                             speed: float = 1.3, step_free: bool = False,
+                             safe_margin_m: float = 60.0) -> tuple[list[str], tuple[float, float], float] | None:
+        """Wyznacza najkrótszą bezpieczną trasę pieszą WYPROWADZAJĄCĄ osobę poza wszystkie strefy
+        zagrożenia (np. ewakuacja na zewnątrz z budynku w strefie pożaru)."""
+        src = self.nearest_node(lat, lon)
+        exit_from = self.hazards_at(lat, lon, hazards)
+        cost, paths = self.reachable(src, speed, step_free, 900, exit_from=exit_from)
+        best = None
+        for node, p_nodes in paths.items():
+            if len(p_nodes) < 2:
+                continue
+            nlat, nlon = self.coords(node)
+            # punkt końcowy musi leżeć poza każdą strefą zagrożenia (+ margines bezpieczeństwa)
+            if any(haversine_m(nlat, nlon, h["lat"], h["lon"]) <= h["radius_m"] + safe_margin_m for h in hazards):
+                continue
+            dist_m = self.path_length_m(p_nodes)
+            if dist_m < 40:
+                continue
+            if best is None or cost[node] < best[0]:
+                best = (cost[node], p_nodes, (nlat, nlon), dist_m)
+        if best is None:
+            return None
+        _, p_nodes, end_pt, dist_m = best
+        return p_nodes, end_pt, round(dist_m / speed / 60, 1)
 
     def path_has_steps(self, path: list[str]) -> bool:
         return any(self.G[u][v]["steps"] for u, v in zip(path, path[1:]))

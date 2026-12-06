@@ -58,8 +58,7 @@ def db_fingerprint() -> str:
             "SELECT COUNT(*), SUM(CASE WHEN ai_advice IS NOT NULL THEN 1 ELSE 0 END), "
             "COALESCE(SUM(COALESCE(group_id, 0)), 0) FROM residents"
         ).fetchone()
-        rt = conn.execute("SELECT COALESCE(SUM(online), 0) FROM routers").fetchone()
-    return "|".join(str(x) for row in (a, h, g, s, b, r, rt) for x in (tuple(row) if row else ()))
+    return "|".join(str(x) for row in (a, h, g, s, b, r) for x in (tuple(row) if row else ()))
 
 
 def _int(value, default=0):

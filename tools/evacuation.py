@@ -120,11 +120,9 @@ def set_threat(threat: str, power_outage: bool = False) -> dict:
     if threat not in THREATS:
         raise ValueError(f"Nieznany rodzaj ataku „{threat}”. Dozwolone: {', '.join(THREATS)}.")
     ensure_db()
-    from tools.network import allocate_quotas
     with get_conn() as conn:
         conn.execute("""UPDATE alert_state SET threat = ?, phase = 'alarm', power_outage = ?,
                         updated_at = datetime('now','localtime') WHERE id = 1""", (threat, int(power_outage)))
-        quotas = allocate_quotas(conn, threat)
     t = THREATS[threat]
     from audio.tts import play_siren, speak
     play_siren("alarm")
@@ -132,7 +130,6 @@ def set_threat(threat: str, power_outage: bool = False) -> dict:
     from tools.residents import plan_residents
     residents = plan_residents()
     return {"phase": "alarm", "threat": threat, "label": t["label"],
-            "router_quotas": quotas,
             "residents_auto_planned": {"count": residents["residents_planned"], "decisions": residents["decisions"],
                                        "complex_cases_for_ai": residents["complex_cases_for_ai"],
                                        "note": "Zarejestrowani mieszkańcy dostali standardowe instrukcje; "
@@ -217,9 +214,6 @@ def report_shelter_status(shelter: str, status: str, note: str = "") -> dict:
     with get_conn() as conn:
         s = _find_shelter(conn, shelter)
         conn.execute("UPDATE shelters SET status = ?, note = ? WHERE id = ?", (status, note or None, s["id"]))
-        if status in ("closed", "full"):
-            # zamrożenie niewykorzystanych kwot dla zamkniętego/pełnego schronu
-            conn.execute("UPDATE quotas SET quota = used WHERE shelter_id = ?", (s["id"],))
         waiting = [r["id"] for r in conn.execute(
             "SELECT id FROM groups WHERE shelter_id = ? AND status = 'assigned' ORDER BY id DESC", (s["id"],))]
     changes = []
@@ -263,63 +257,46 @@ def report_group(location: str, people: int, needs: str = "") -> dict:
 
 
 def _release(conn, g: dict) -> None:
-    """Zwalnia miejsce w schronie, kwotę routera i obciążenie trasy poprzedniego przydziału."""
+    """Zwalnia miejsce w schronie i obciążenie trasy poprzedniego przydziału."""
     if g["shelter_id"] and g["status"] == "assigned":
-        from tools.network import release_quota
         conn.execute("UPDATE shelters SET occupancy = MAX(0, occupancy - ?) WHERE id = ?",
                      (g["people"], g["shelter_id"]))
-        release_quota(conn, g.get("router_id"), g["shelter_id"], g["people"])
         path = json.loads(g["route_nodes"] or "[]")
         get_router().remove_load(path, g["people"])
         _save_load(conn, path, -g["people"])
 
 
 def _assign(conn, g: dict) -> dict:
-    from tools.network import available, consume
     alert = _alert(conn)
     _sync_router(conn)
     router = get_router()
-    net_router = g.get("router_id")
-    avail = available(conn, net_router)
     shelters = _shelters(conn)
-    for s_ in shelters:                       # ile miejsc może przydzielić TEN router (bez nadpisywania occupancy)
-        s_["available"] = avail.get(s_["id"], 0)
     plan = plan_group(router, g, shelters, alert["threat"], _hazards(conn), bool(alert["power_outage"]))
     route, streets, split = [], [], None
     if plan.get("people") and plan["people"] < g["people"]:
         # podział grupy: ta część idzie do wybranego schronu, reszta jako nowa grupa
         rest = g["people"] - plan["people"]
         conn.execute("UPDATE groups SET people = ? WHERE id = ?", (plan["people"], g["id"]))
-        cur = conn.execute("""INSERT INTO groups (location, sector, lat, lon, people, needs, step_free, reduced,
-                                                    router_id)
-                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+        cur = conn.execute("""INSERT INTO groups (location, sector, lat, lon, people, needs, step_free, reduced)
+                              VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
                            (g["location"], g["sector"], g["lat"], g["lon"], rest, g["needs"],
-                            g["step_free"], g["reduced"], g.get("router_id")))
+                            g["step_free"], g["reduced"]))
         split = {"group_id": cur.lastrowid, "people": rest}
         g = dict(g, people=plan["people"])
-    quota_detail = None
     if plan["decision"] == "shelter":
         s = plan["shelter"]
-        quota_detail = consume(conn, net_router, s["id"], g["people"])
         conn.execute("UPDATE shelters SET occupancy = occupancy + ? WHERE id = ?", (g["people"], s["id"]))
         router.add_load(plan["path"], g["people"])
         _save_load(conn, plan["path"], g["people"])
-        route = router.path_coords(plan["path"], step=2)
+        route = router.path_coords(plan["path"], step=1)
         streets = router.path_streets(plan["path"])
-    online = True
-    if net_router:
-        r_ = conn.execute("SELECT online FROM routers WHERE id = ?", (net_router,)).fetchone()
-        online = bool(r_["online"]) if r_ else True
-    conn.execute("UPDATE groups SET synced = ? WHERE id = ?", (int(online), g["id"]))
     conn.execute("""UPDATE groups SET decision = ?, shelter_id = ?, walk_min = ?, route = ?, route_nodes = ?,
-                    streets = ?, reason = ?, status = 'assigned' WHERE id = ?""",
+                    streets = ?, reason = ?, status = 'assigned', synced = 1 WHERE id = ?""",
                  (plan["decision"], plan["shelter"]["id"] if plan["shelter"] else None, plan["walk_min"],
                   json.dumps(route), json.dumps(plan["path"]), json.dumps(streets, ensure_ascii=False),
                   plan["reason"], g["id"]))
     out = {"group_id": g["id"], "people": g["people"], "decision": plan["decision"], "reason": plan["reason"],
            "rejected": plan["rejected"]}
-    if net_router:
-        out["via_router"] = {"router": net_router, "online": online, "places_from": quota_detail}
     if split:
         rest = dict(conn.execute("SELECT * FROM groups WHERE id = ?", (split["group_id"],)).fetchone())
         out["split_rest"] = _assign(conn, rest)

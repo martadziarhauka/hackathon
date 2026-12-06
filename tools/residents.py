@@ -352,21 +352,51 @@ def assess_personal_situation(location: str, threat: str, situation: str = "",
         dec, reason, base_steps, pq = non_shelter_map[th]
         procs = get_procedure(pq)
         sources = list(dict.fromkeys((procs.get("source") or []) + cite("psp_air", section="rozdz. 3–7")))
-        db_dec = "stay_sealed" if dec == "stay_sealed" else "stay_in_place"
+        esc_route: list[list[float]] = []
+        esc_nodes: list[str] = []
+        esc_streets: list[str] = []
+        esc_target = None
+        esc_walk = 0.0
+        # Jeśli decyzją jest EWAKUACJA NA ZEWNĄTRZ (np. pożar w budynku bez dymu na klatce) → wyznacz trasę ucieczki na mapie!
+        if dec == "evacuate_outside":
+            with get_conn() as conn:
+                _sync_router(conn)
+                hz_all = _hazards(conn)
+            router = get_router()
+            # upewnij się, że wokół miejsca pożaru jest strefa min. 150 m do opuszczenia
+            local_hz = list(hz_all)
+            if not any(h["type"] == "fire" and haversine_m(place["lat"], place["lon"], h["lat"], h["lon"]) <= h["radius_m"]
+                       for h in local_hz):
+                local_hz.append({"id": "_local_fire", "type": "fire", "location": place["matched"],
+                                 "lat": place["lat"], "lon": place["lon"], "radius_m": 150})
+                router.set_hazards(local_hz)
+            esc = router.escape_route_outside(place["lat"], place["lon"], local_hz, speed=speed, step_free=step_free)
+            if esc:
+                esc_nodes, (elat, elon), esc_walk = esc
+                esc_route = router.path_coords(esc_nodes, step=1)
+                esc_streets = router.path_streets(esc_nodes)[:5]
+                esc_target = {"id": None, "name": "Bezpieczny punkt zbiórki (poza strefą pożaru)",
+                              "kind": "safe_point", "lat": elat, "lon": elon}
+                if esc_streets:
+                    base_steps = list(base_steps) + [
+                        f"Oddal się poza strefę pożaru ulicami: {', '.join(esc_streets)} (ok. {max(1, round(esc_walk))} min)."
+                    ]
         with get_conn() as conn:
             cur = conn.execute(
                 """INSERT INTO groups (location, sector, lat, lon, people, needs, step_free, reduced,
                                        decision, shelter_id, walk_min, route, route_nodes, streets, reason, status)
-                   VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, NULL, 0, '[]', '[]', '[]', ?, 'assigned')""",
+                   VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'assigned')""",
                 (place["matched"], sector_of(place["lat"], place["lon"]), place["lat"], place["lon"],
-                 sit or None, int(step_free), int(reduced), db_dec, reason),
+                 sit or None, int(step_free), int(reduced), dec, esc_walk,
+                 json.dumps(esc_route), json.dumps(esc_nodes),
+                 json.dumps(esc_streets, ensure_ascii=False), reason),
             )
             gid = cur.lastrowid
         return {
             "group_id": gid, "location": place["matched"], "lat": place["lat"], "lon": place["lon"],
             "threat": th, "situation": sit, "recommended_decision": dec, "reason": reason,
-            "shelter": None, "route": [], "streets": [], "walk_min": 0,
-            "base_steps": [s["text"] for s in base_steps],
+            "shelter": esc_target, "route": esc_route, "streets": esc_streets, "walk_min": esc_walk,
+            "base_steps": [s["text"] if isinstance(s, dict) else s for s in base_steps],
             "procedures": procs.get("matches", []),
             "source": sources,
         }
@@ -419,7 +449,7 @@ def assess_personal_situation(location: str, threat: str, situation: str = "",
         s = plan["shelter"]
         chosen_shelter = {"id": s["id"], "name": s["name"], "kind": s["kind"], "lat": s["lat"], "lon": s["lon"]}
         chosen_nodes = plan["path"]
-        chosen_route = router.path_coords(chosen_nodes, step=2)
+        chosen_route = router.path_coords(chosen_nodes, step=1)
         chosen_streets = router.path_streets(chosen_nodes)[:5]
         dec = "shelter"
         reason = (f"Zdążysz dotrzeć do „{s['name']}”: marsz {best_walk} min"
@@ -442,15 +472,15 @@ def assess_personal_situation(location: str, threat: str, situation: str = "",
 
     # Zapisz trasę / pozycję na wspólnej mapie (groups), żeby zmiany i kierunki były widoczne w czasie rzeczywistym
     from tools.evacuation import _save_load
-    from tools.network import available, consume
     with get_conn() as conn:
         sh_id = chosen_shelter["id"] if chosen_shelter else None
-        if sh_id and available(conn, None).get(sh_id, 0) >= 1:
-            consume(conn, None, sh_id, 1)
-            conn.execute("UPDATE shelters SET occupancy = occupancy + 1 WHERE id = ?", (sh_id,))
-            if chosen_nodes:
-                router.add_load(chosen_nodes, 1)
-                _save_load(conn, chosen_nodes, 1)
+        if sh_id:
+            sh_row = conn.execute("SELECT occupancy, capacity FROM shelters WHERE id = ?", (sh_id,)).fetchone()
+            if sh_row and sh_row["occupancy"] < sh_row["capacity"]:
+                conn.execute("UPDATE shelters SET occupancy = occupancy + 1 WHERE id = ?", (sh_id,))
+                if chosen_nodes:
+                    router.add_load(chosen_nodes, 1)
+                    _save_load(conn, chosen_nodes, 1)
         cur = conn.execute(
             """INSERT INTO groups (location, sector, lat, lon, people, needs, step_free, reduced,
                                    decision, shelter_id, walk_min, route, route_nodes, streets, reason, status)

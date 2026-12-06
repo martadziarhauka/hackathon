@@ -21,7 +21,6 @@ KTÓRE NARZĘDZIE WYBRAĆ:
    - Grupa ludzi w konkretnym miejscu (miejsce + liczba osób): evacuate_group.
    - Pożar, uderzenie, zawalony budynek, niewybuch, skażenie chemiczne: add_hazard ("fire", "strike", "collapse", "uxo", "chemical").
    - Schron zamknięty, zablokowany albo pełny: report_shelter_status ("closed" albo "full").
-   - Łączność routera: set_router_online / router_status.
    - Oficjalne odwołanie alarmu: all_clear.
    - Rejestracja osoby w schronie: register_person. Powiązanie rodzinne: link_family. Dziecko bez opiekuna: register_person + unaccompanied_minors.
    - Pytanie o osobę / rodzinę / schrony / stan / procedury: find_person, check_family, find_shelters, get_status, get_procedure, what_to_take.

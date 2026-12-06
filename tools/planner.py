@@ -62,13 +62,21 @@ def plan_group(router, group: dict, shelters: list[dict], threat: str | None,
     """
     lat, lon = group["lat"], group["lon"]
 
-    # 1. Skażenie chemiczne w pobliżu → zostań w budynku, uszczelnij
+    # 1. Skażenie chemiczne lub radiacja w pobliżu → zostań w budynku, uszczelnij
     chem = in_chemical_influence(lat, lon, hazards) if strategy == "agent" else None
     if chem:
         return {"decision": "stay_sealed", "shelter": None, "path": [], "walk_min": 0,
                 "reason": f"Grupa w strefie wpływu skażenia chemicznego ({chem.get('location') or 'zgłoszone'}) – "
                           "zostań w budynku i uszczelnij pomieszczenie; podziemia zakazane.",
                 "steps": CHEMICAL_SEALED["steps"], "sources": CHEMICAL_SEALED["sources"], "rejected": []}
+    if strategy == "agent":
+        rad = next((h for h in hazards if h["type"] == "radiation"
+                    and haversine_m(lat, lon, h["lat"], h["lon"]) <= h["radius_m"]), None)
+        if rad:
+            return {"decision": "stay_sealed", "shelter": None, "path": [], "walk_min": 0,
+                    "reason": f"Grupa w strefie zagrożenia radiacyjnego ({rad.get('location') or 'zgłoszone'}) – "
+                              "zostań w budynku i uszczelnij okna oraz wentylację.",
+                    "steps": CHEMICAL_SEALED["steps"], "sources": CHEMICAL_SEALED["sources"], "rejected": []}
 
     budget_s = time_budget_min(threat) * 60
     speed = REDUCED_SPEED_MPS if group.get("reduced") else WALK_SPEED_MPS

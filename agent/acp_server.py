@@ -21,7 +21,7 @@ from core import runtime
 PROTOCOL_VERSION = 1
 PERMISSION_TIMEOUT_S = 300
 KIND = {"get_status": "read", "find_shelters": "search", "find_person": "search", "check_family": "read",
-        "unaccompanied_minors": "read", "what_to_take": "read", "get_procedure": "search", "router_status": "read",
+        "unaccompanied_minors": "read", "what_to_take": "read", "get_procedure": "search",
         "assess_personal_situation": "read", "list_complex_residents": "read", "get_resident_profile": "read"}
 
 

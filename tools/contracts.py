@@ -8,7 +8,6 @@ same o nie proszą (core/runtime.request_approval → session/request_permission
 from tools.broadcast import broadcast_alert
 from tools.evacuation import (add_hazard, all_clear, evacuate_group, assign_evacuation, find_shelters, get_status,
                               report_group, report_shelter_status, set_threat, what_to_take)
-from tools.network import router_status, set_router_online
 from tools.families import (check_family, find_person, link_family, register_person,
                             unaccompanied_minors)
 from tools.procedures import get_procedure
@@ -23,8 +22,6 @@ TOOLS = [
     evacuate_group, broadcast_alert, find_shelters, get_status, what_to_take, get_procedure,
     # odwołanie alarmu
     all_clear,
-    # sieć kryzysowa (routery Wi-Fi, kwoty miejsc)
-    set_router_online, router_status,
     # rodziny
     register_person, link_family, find_person, check_family, unaccompanied_minors,
     # nietypowe przypadki mieszkańców (Poziom 2: indywidualna ocena AI na podstawie wolnego opisu)
@@ -41,7 +38,6 @@ TITLES = {
     "all_clear": "Odwołanie alarmu", "register_person": "Rejestracja osoby",
     "link_family": "Powiązanie rodzinne", "find_person": "Szukanie osoby",
     "check_family": "Czy rodzina jest bezpieczna", "unaccompanied_minors": "Dzieci bez opiekuna",
-    "set_router_online": "Łączność routera ze sztabem", "router_status": "Stan sieci kryzysowej",
     "assess_personal_situation": "Indywidualna ocena sytuacji mieszkańca",
     "list_complex_residents": "Mieszkańcy wymagający oceny AI",
     "get_resident_profile": "Profil mieszkańca (szczególne potrzeby)",
