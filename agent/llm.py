@@ -109,11 +109,18 @@ def warm_up(model: str = OLLAMA_MODEL, background: bool = True):
 
 
 class Agent:
-    def __init__(self, session_id: str = "cli", model: str = OLLAMA_MODEL):
+    def __init__(self, session_id: str = "cli", model: str = OLLAMA_MODEL,
+                 allowed_tools: set[str] | None = None, system_prompt: str = SYSTEM_PROMPT):
         self.session_id = session_id
         self.model = model
-        self.messages: list = [{"role": "system", "content": SYSTEM_PROMPT}]
+        self.allowed_tools = set(allowed_tools) if allowed_tools is not None else None
+        self.messages: list = [{"role": "system", "content": system_prompt}]
         self.cancelled = False
+
+    def _schemas(self) -> list[dict]:
+        if self.allowed_tools is None:
+            return SCHEMAS
+        return [s for s in SCHEMAS if s["function"]["name"] in self.allowed_tools]
 
     def _trim(self) -> None:
         if len(self.messages) > MAX_HISTORY:
@@ -132,10 +139,11 @@ class Agent:
         client = _client()
         called: set = set()
 
+        schemas = self._schemas()
         for _ in range(MAX_TOOL_ROUNDS):
             if self.cancelled:
                 return "Przerwano."
-            resp = client.chat(model=self.model, messages=self.messages, tools=SCHEMAS,
+            resp = client.chat(model=self.model, messages=self.messages, tools=schemas,
                                options=OLLAMA_OPTIONS, keep_alive=OLLAMA_KEEP_ALIVE)
             msg = resp.message
             calls = [{"name": c.function.name, "arguments": dict(c.function.arguments or {})}
@@ -147,7 +155,7 @@ class Agent:
                 if calls:
                     blackbox.log("text_call_parsed", self.session_id, tool=calls[0]["name"],
                                  note="model zapisał wywołanie jako tekst")
-            if not calls and not called:
+            if not calls and not called and self.allowed_tools is None:
                 calls = _safety_net(text, called)
                 if calls:
                     blackbox.log("safety_net", self.session_id, tool=calls[0]["name"],
@@ -166,7 +174,10 @@ class Agent:
                 call_id = f"call_{uuid.uuid4().hex[:8]}"
                 emit("tool_call", {"id": call_id, "name": c["name"], "arguments": c["arguments"]})
                 blackbox.log("tool_call", self.session_id, tool=c["name"], arguments=c["arguments"])
-                result = call_tool(c["name"], c["arguments"])
+                if self.allowed_tools is not None and c["name"] not in self.allowed_tools:
+                    result = {"error": f"Brak uprawnień do narzędzia „{c['name']}” w trybie mieszkańca."}
+                else:
+                    result = call_tool(c["name"], c["arguments"])
                 ok = "error" not in result
                 blackbox.log("tool_result", self.session_id, tool=c["name"], ok=ok, result=result)
                 emit("tool_result", {"id": call_id, "name": c["name"], "result": result, "ok": ok})

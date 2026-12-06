@@ -3,7 +3,7 @@
     "Koordynator Ewakuacji": {
       "command": "/Users/<użytkownik>/PycharmProjects/hackathon2026/.venv/bin/python",
       "args": ["/Users/<użytkownik>/PycharmProjects/hackathon2026/main.py"],
-      "env": {"PYTHONUNBUFFERED": "1"}
+      "env": {"PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"}
     }
   }
 }

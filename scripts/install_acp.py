@@ -26,7 +26,7 @@ if cfg_path.exists():
 cfg.setdefault("agent_servers", {})["Koordynator Ewakuacji"] = {
     "command": str(python),
     "args": [str(ROOT / "main.py")],
-    "env": {"PYTHONUNBUFFERED": "1"},
+    "env": {"PYTHONUNBUFFERED": "1", "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
 }
 cfg_path.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
 print(f"Zapisano {cfg_path}:\n{json.dumps(cfg, ensure_ascii=False, indent=2)}")

@@ -69,8 +69,9 @@ CREATE TABLE IF NOT EXISTS groups (
     streets     TEXT,                         -- JSON: nazwy ulic po kolei
     reason      TEXT,
     status      TEXT NOT NULL DEFAULT 'reported', -- 'reported' | 'assigned' | 'released'
-    router_id   TEXT,                         -- przez który router przyszło zgłoszenie (NULL = sztab/operator)
-    synced      INTEGER NOT NULL DEFAULT 1,   -- 0 = przydział zrobiony offline, czeka na synchronizację
+    unit        TEXT NOT NULL DEFAULT 'Kampus PW', -- lokalna jednostka (uczelnia, akademik, szkoła, osiedle)
+    router_id   TEXT,                         -- (historyczne)
+    synced      INTEGER NOT NULL DEFAULT 1,
     created_at  TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 
@@ -128,9 +129,22 @@ CREATE TABLE IF NOT EXISTS residents (
     has_elevator INTEGER NOT NULL DEFAULT 0, -- 1 = w budynku jest winda
     details      TEXT,                       -- wolny opis (choroby, leki, sprzęt na prąd, klaustrofobia...) → AI
     ai_advice    TEXT,                       -- JSON ze spersonalizowanym planem od lokalnego agenta AI
+    unit         TEXT NOT NULL DEFAULT 'Kampus PW', -- jednostka lokalna (dom, szkoła, uczelnia, akademik)
     group_id     INTEGER REFERENCES groups(id),
-    router_id    TEXT,                       -- sieć „kryzysowa”, z którą telefon łączy się automatycznie
+    router_id    TEXT,
     created_at   TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+);
+
+-- Zgłoszenia mieszkańców oczekujące na weryfikację i zatwierdzenie przez administratora
+CREATE TABLE IF NOT EXISTS pending_reports (
+    id            INTEGER PRIMARY KEY,
+    unit          TEXT NOT NULL DEFAULT 'Kampus PW',
+    reporter_code TEXT,
+    location      TEXT NOT NULL,
+    threat_type   TEXT NOT NULL,
+    description   TEXT,
+    status        TEXT NOT NULL DEFAULT 'pending', -- 'pending' | 'approved' | 'rejected'
+    created_at    TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 
 -- Routery Wi-Fi (sieć kryzysowa bez internetu) w znanych miejscach

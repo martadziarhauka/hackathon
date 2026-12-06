@@ -36,19 +36,19 @@ python scripts/install_acp.py      # dopisuje agenta do ~/.jetbrains/acp.json
 Potem w IDE: czat AI / Air → wybierz agenta **„Koordynator Ewakuacji”** (w razie potrzeby zrestartuj IDE).
 Przykład konfiguracji: `acp.json.example`. Agent komunikuje się po **stdio (JSON-RPC 2.0)**; ważne decyzje (komunikat do ludzi, odwołanie alarmu) operator zatwierdza w oknie IDE (`session/request_permission`).
 
-### Osobne panele WWW: Administrator i Zwykły Użytkownik (na żywo, wspólna baza SQLite)
-Panele są **całkowicie rozdzielone** (zwykły mieszkaniec nie widzi danych innych ludzi ani przycisków administratora), uruchamia się je na dwóch portach:
+### Osobne panele WWW: Administrator (lokalnie + hasło) i Zwykły Użytkownik (wspólna baza SQLite)
+Panele są **całkowicie rozdzielone**:
+- **Panel Administratora (`127.0.0.1:8501`, `ui/dashboard.py`)** jest uruchamiany **tylko lokalnie** i chroniony hasłem (`KOORDYNATOR_ADMIN_PIN`, domyślnie `admin2026`). Administrator wybiera swoją jednostkę lokalną (np. *Kampus PW*, *Akademik Nowowiejska*, *Szkoła Powiśle*, *Osiedle Śródmieście*) i widzi **wyłącznie osoby oraz zgłoszenia ze swojej jednostki** (bez fikcyjnego podglądu zapełnienia wszystkich schronów w mieście przy braku internetu).
+- **Panel Mieszkańca (`0.0.0.0:8502`, `ui/user_app.py`)** działa w lokalnej sieci Wi-Fi na telefonach. Mieszkaniec ma dostęp wyłącznie do bezpiecznego zestawu narzędzi doradczych (`USER_TOOL_NAMES`) – **nie może ogłosić ani odwołać alarmu**, a zgłoszone zagrożenia trafiają do kolejki weryfikacji administratora (`pending_reports`).
 
 ```bash
-# 1. Panel Administratora / Koordynatora (mapa całej dzielnicy, centrum dowodzenia, czarna skrzynka)
-streamlit run ui/dashboard.py --server.port 8501 --server.address 0.0.0.0
+# 1. Panel Administratora (TYLKO lokalnie na laptopie + logowanie PIN)
+streamlit run ui/dashboard.py --server.port 8501 --server.address 127.0.0.1
 
-# 2. Panel Mieszkańca / na komórkę (zgłaszanie zagrożeń, AI/algorytm, osobista mapa z kierunkiem, rejestracja)
+# 2. Panel Mieszkańca / na komórkę (w lokalnym Wi-Fi bez internetu)
 streamlit run ui/user_app.py --server.port 8502 --server.address 0.0.0.0
 ```
-- **Panel Administratora (`:8501`, `ui/dashboard.py`):** mapa schronów, stref zagrożenia, animowanych kierunków ewakuacji (`AntPath`), mapa cieplna tłoku, centrum dowodzenia (czat AI + szybkie akcje), komunikaty z piktogramami, rejestr rodzin, lista mieszkańców z podziałem na plan standardowy vs plan AI, wyniki symulacji, czarna skrzynka.
-- **Panel Mieszkańca (`:8502`, `ui/user_app.py`):** działa z kodem z rejestracji (np. `?kod=SE01`) albo bez rejestracji. Użytkownik sam opisuje lub zgłasza zagrożenie, dostaje konkretną odpowiedź od lokalnego AI lub szybkiego algorytmu, widzi animowany kierunek do schronu na mapie i ma osobną zakładkę „Rejestracja (czas pokoju)”. Obie aplikacje synchronizują mapy automatycznie (co 3 s przy zmianie w bazie).
-- *Uwaga dot. mapy w prototypie:* silnik decyzyjny, graf ulic OSM (`data/map/area.graphml`), routing, baza SQLite, procedury i lokalny LLM działają w **100% offline**; jedynie tło kafelków wizualnych w przeglądarce korzysta z kafelków OSM (w docelowym wdrożeniu serwowane z lokalnego pliku MBTiles).
+- **Mapa 100% offline (`ui/offline_map.py`):** oba panele renderują pełną, interaktywną sieć ulic Warszawy z lokalnego pliku `data/map/area.graphml` na własnym `<canvas>` (zero kafelków z internetu, zero CDN, zero zewnętrznych skryptów – działa w trybie samolotowym). Obsługuje przesuwanie, zoom (mysz/dotyk), pełny ekran, koła `ZAKAZ PRZEJŚCIA` i animowane kierunki ewakuacji ze strzałkami.
 
 ### Dwupoziomowe decyzje (plan z góry + AI dla nietypowych przypadków)
 Mieszkańcy rejestrują się **przed kryzysem** (miejsce, piętro, winda, liczba osób, potrzeby: wózek, senior, dzieci oraz **wolny opis sytuacji zdrowotnej/życiowej**, np. *koncentrator tlenu na prąd, silna klaustrofobia w podziemiach, insulina w lodówce, pies przewodnik, 9. miesiąc ciąży*).
@@ -112,7 +112,7 @@ operator (IDE / Air)  ──ACP stdio──►  agent/acp_server.py
 - Model **nie liczy tras i nie pisze komunikatów** – robią to deterministyczne narzędzia; komunikaty powstają z **szablonów**.
 - Każdy wynik narzędzia ma pole `source`, a agent kończy odpowiedź listą **źródeł** (pliki w `data/procedures/` i dokumenty PSP/RCB).
 - **Samokontrola** przed każdym komunikatem: alarm aktywny, schron otwarty i nieprzepełniony, właściwy dla zagrożenia, dostępny dla grupy, trasa omija strefy zagrożenia, trasa bez schodów (jeśli trzeba). Błąd → komunikat nie zostaje nadany.
-- **Zatwierdzenie operatora** (`session/request_permission`) przed nadaniem komunikatu i odwołaniem alarmu.
+- **Zatwierdzenie operatora** (`session/request_permission` w ACP / okno w IDE) przed ogłoszeniem alarmu (`set_threat`), dodaniem strefy zagrożenia (`add_hazard`), nadaniem komunikatu (`broadcast_alert`) i odwołaniem alarmu (`all_clear`). Zgłoszenia z telefonu mieszkańca trafiają do kolejki `pending_reports` i wymagają zatwierdzenia zalogowanego administratora.
 - **Czarna skrzynka**: każde zgłoszenie, wywołanie narzędzia (argumenty + wynik), zatwierdzenie i odpowiedź → `logs/blackbox.jsonl`.
 
 ### Automatyczne kopie zapasowe (`core/backup.py`)
@@ -185,8 +185,9 @@ agent/                  pętla LLM, serwer ACP, prompt, czarna skrzynka, opisy n
 tools/                  narzędzia agenta (contracts.py = lista), planner, routing
 core/                   konfiguracja, baza, geografia offline, zasady scenariuszy, zatwierdzanie
 audio/                  syrena, mowa (Piper / macOS say), szablony i piktogramy
-ui/dashboard.py         panel administratora (Streamlit, port 8501)
-ui/user_app.py          osobny panel zwykłego użytkownika + rejestracja (Streamlit, port 8502)
+ui/dashboard.py         panel administratora (Streamlit, 127.0.0.1:8501, logowanie PIN)
+ui/user_app.py          osobny panel zwykłego użytkownika + rejestracja (Streamlit, :8502)
+ui/offline_map.py       interaktywna mapa 100% offline na <canvas> z lokalnego grafu OSM
 scripts/                pobieranie danych, demo, symulacja, instalacja acp.json
 data/                   dane, procedury ze źródłami, scenariusze
 tests/                  test protokołu ACP z atrapą modelu

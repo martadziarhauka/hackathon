@@ -126,13 +126,17 @@ def geocode(text: str) -> dict:
         contains = [n for n in by_norm if q in n.split() or n.endswith(" " + q) or n.startswith(q + " ")]
         if contains:
             return result(by_norm[min(contains, key=len)], False)
-        close = difflib.get_close_matches(q, list(by_norm), n=1, cutoff=0.75)
+        close = difflib.get_close_matches(q, list(by_norm), n=1, cutoff=0.85)
         if close:
             return result(by_norm[close[0]], False)
         # odmiana przez przypadki: „Tamce” ~ „Tamka”, „Solca” ~ „Solec”, „Nowym Świecie” ~ „Nowy Świat”
         def word_ok(qw: str, cw: str) -> bool:
+            if qw == cw:
+                return True
+            if len(qw) < 4 or len(cw) < 4:
+                return False
             stem = qw[:max(3, len(qw) - 2)]
-            max_diff = 1 if len(stem) == 3 else 3
+            max_diff = 1 if len(stem) == 3 else 2
             return cw.startswith(stem) and abs(len(cw) - len(qw)) <= max_diff
 
         q_words = q.split()
@@ -142,8 +146,9 @@ def geocode(text: str) -> dict:
         if stems:
             return result(by_norm[min(stems, key=len)], False)
         if len(q_words) > 1:
-            close = difflib.get_close_matches(q, [n for n in by_norm if len(n.split()) == len(q_words)], n=1, cutoff=0.6)
-            if close:
+            same_len = [n for n in by_norm if len(n.split()) == len(q_words)]
+            close = difflib.get_close_matches(q, same_len, n=1, cutoff=0.68)
+            if close and all(any(cw[:3] == qw[:3] for cw in close[0].split()) for qw in q_words if len(qw) >= 3):
                 return result(by_norm[close[0]], False)
         return None
 

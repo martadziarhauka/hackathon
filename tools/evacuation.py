@@ -6,7 +6,7 @@ import difflib
 import json
 import re
 
-from core.config import RELEASE_WAVE_MIN
+from core.config import DEFAULT_UNIT, RELEASE_WAVE_MIN
 from core.db import ensure_db, get_conn
 from core.geo import geocode, haversine_m, normalize, sector_of
 from core.scenarios import (ALL_CLEAR_STEPS, HAZARDS, THREATS, WHAT_TO_TAKE, cite)
@@ -111,6 +111,7 @@ _NEEDS_SLOW = re.compile(r"senior|starsz|ranny|ranni|niewidom|kul|chodzik|ciąż
 # ── Narzędzia ─────────────────────────────────────────────────────────────
 def set_threat(threat: str, power_outage: bool = False) -> dict:
     """Ogłasza alarm i rodzaj ataku na podstawie OFICJALNEGO ostrzeżenia (Alert RCB, RSO, służby).
+    Wymaga zatwierdzenia operatora.
 
     Args:
         threat: rodzaj ataku: "ballistic" (rakieta balistyczna – bardzo mało czasu),
@@ -120,16 +121,25 @@ def set_threat(threat: str, power_outage: bool = False) -> dict:
     if threat not in THREATS:
         raise ValueError(f"Nieznany rodzaj ataku „{threat}”. Dozwolone: {', '.join(THREATS)}.")
     ensure_db()
+    t = THREATS[threat]
+    from core.runtime import request_approval
+    preview = (f"OGŁOSZENIE ALARMU: {t['label']} (limit czasu dojścia: {t['time_budget_min']} min)"
+               + ("\nBrak prądu (windy nie działają)." if power_outage else "")
+               + "\nUruchomi syrenę, komunikat głosowy oraz wyznaczy instrukcje dla zarejestrowanych mieszkańców.")
+    if not request_approval(f"Ogłosić alarm: {t['label']}", preview):
+        with get_conn() as conn:
+            cur_phase = _alert(conn)["phase"]
+        return {"approved": False, "phase": cur_phase,
+                "reason": "Operator nie zatwierdził ogłoszenia alarmu.", "source": ["operator"]}
     with get_conn() as conn:
         conn.execute("""UPDATE alert_state SET threat = ?, phase = 'alarm', power_outage = ?,
                         updated_at = datetime('now','localtime') WHERE id = 1""", (threat, int(power_outage)))
-    t = THREATS[threat]
     from audio.tts import play_siren, speak
     play_siren("alarm")
     speak(f"Uwaga! Uwaga! Uwaga! Ogłaszam alarm. Zagrożenie: {t['label']}. Słuchaj komunikatów dla swojego sektora.", "pl")
     from tools.residents import plan_residents
     residents = plan_residents()
-    return {"phase": "alarm", "threat": threat, "label": t["label"],
+    return {"approved": True, "phase": "alarm", "threat": threat, "label": t["label"],
             "residents_auto_planned": {"count": residents["residents_planned"], "decisions": residents["decisions"],
                                        "complex_cases_for_ai": residents["complex_cases_for_ai"],
                                        "note": "Zarejestrowani mieszkańcy dostali standardowe instrukcje; "
@@ -140,11 +150,11 @@ def set_threat(threat: str, power_outage: bool = False) -> dict:
 
 
 def add_hazard(type: str, location: str, radius_m: int = 0, description: str = "") -> dict:
-    """Dodaje strefę zagrożenia po uderzeniu i automatycznie przekierowuje grupy, których to dotyczy.
+    """Dodaje strefę zagrożenia na mapę i automatycznie przekierowuje grupy, których to dotyczy.
+    Wymaga zatwierdzenia operatora.
 
     Args:
-        type: "strike" (miejsce uderzenia), "fire" (pożar), "collapse" (zawalony budynek),
-            "uxo" (niewybuch) albo "chemical" (skażenie chemiczne)
+        type: "strike", "fire", "collapse", "uxo", "chemical", "flood" albo "radiation"
         location: nazwa miejsca w mianowniku, np. "Tamka", "Plac Trzech Krzyży"
         radius_m: promień strefy w metrach (0 = wartość domyślna dla typu)
         description: krótki opis ze zgłoszenia
@@ -154,6 +164,13 @@ def add_hazard(type: str, location: str, radius_m: int = 0, description: str = "
     ensure_db()
     place = geocode(location)
     radius = radius_m or HAZARDS[type]["default_radius_m"]
+    from core.runtime import request_approval
+    preview = (f"NOWA STREFA ZAGROŻENIA: {HAZARDS[type]['label']} – {place['matched']} (promień {radius} m)\n"
+               + (f"Opis: {description}\n" if description else "")
+               + "Zablokuje przejście przez strefę i przeliczy trasy zagrożonych grup.")
+    if not request_approval(f"Dodać strefę: {HAZARDS[type]['label']} ({place['matched']})", preview):
+        return {"approved": False, "summary": "Operator nie zatwierdził dodania strefy zagrożenia.",
+                "source": ["operator"]}
     with get_conn() as conn:
         cur = conn.execute("""INSERT INTO hazards (type, location, lat, lon, radius_m, description)
                               VALUES (?, ?, ?, ?, ?, ?)""",
@@ -233,23 +250,24 @@ def report_shelter_status(shelter: str, status: str, note: str = "") -> dict:
             "broadcasts": sent, "source": [DB_SOURCE]}
 
 
-def report_group(location: str, people: int, needs: str = "") -> dict:
+def report_group(location: str, people: int, needs: str = "", unit: str = DEFAULT_UNIT) -> dict:
     """Rejestruje grupę ludzi, którą trzeba skierować do schronienia.
 
     Args:
         location: nazwa miejsca w mianowniku, np. "Plac Politechniki", "Tamka"
         people: liczba osób
         needs: szczególne potrzeby, np. "wózek", "seniorzy", "dzieci", "ranny" (puste, jeśli brak)
+        unit: jednostka lokalna (domyślnie Kampus PW)
     """
     ensure_db()
     place = geocode(location)
     step_free = bool(_NEEDS_STEP_FREE.search(needs or ""))
     reduced = bool(_NEEDS_SLOW.search(needs or ""))
     with get_conn() as conn:
-        cur = conn.execute("""INSERT INTO groups (location, sector, lat, lon, people, needs, step_free, reduced)
-                              VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        cur = conn.execute("""INSERT INTO groups (location, sector, lat, lon, people, needs, step_free, reduced, unit)
+                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                            (place["matched"], sector_of(place["lat"], place["lon"]), place["lat"], place["lon"],
-                            int(people), needs or None, int(step_free), int(reduced)))
+                            int(people), needs or None, int(step_free), int(reduced), unit or DEFAULT_UNIT))
     return {"group_id": cur.lastrowid, "location": place["matched"], "matched_exactly": place["exact"],
             "sector": sector_of(place["lat"], place["lon"]), "people": int(people),
             "needs_step_free_route": step_free, "reduced_speed": reduced,
@@ -277,10 +295,10 @@ def _assign(conn, g: dict) -> dict:
         # podział grupy: ta część idzie do wybranego schronu, reszta jako nowa grupa
         rest = g["people"] - plan["people"]
         conn.execute("UPDATE groups SET people = ? WHERE id = ?", (plan["people"], g["id"]))
-        cur = conn.execute("""INSERT INTO groups (location, sector, lat, lon, people, needs, step_free, reduced)
-                              VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+        cur = conn.execute("""INSERT INTO groups (location, sector, lat, lon, people, needs, step_free, reduced, unit)
+                              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                            (g["location"], g["sector"], g["lat"], g["lon"], rest, g["needs"],
-                            g["step_free"], g["reduced"]))
+                            g["step_free"], g["reduced"], g.get("unit") or DEFAULT_UNIT))
         split = {"group_id": cur.lastrowid, "people": rest}
         g = dict(g, people=plan["people"])
     if plan["decision"] == "shelter":
@@ -344,7 +362,8 @@ def assign_evacuation(group_id: int) -> dict:
         return _assign(conn, g)
 
 
-def evacuate_group(location: str, people: int, needs: str = "", language: str = "pl") -> dict:
+def evacuate_group(location: str, people: int, needs: str = "", language: str = "pl",
+                   unit: str = DEFAULT_UNIT) -> dict:
     """Grupa ludzi w konkretnym miejscu: rejestruje grupę, wybiera schron i trasę (albo „zostań w budynku”)
     i nadaje komunikat dla tej grupy (z samokontrolą i zatwierdzeniem operatora). Używaj dla każdej grupy.
 
@@ -353,9 +372,10 @@ def evacuate_group(location: str, people: int, needs: str = "", language: str = 
         people: liczba osób
         needs: szczególne potrzeby, np. "wózek", "seniorzy", "dzieci" (puste, jeśli brak)
         language: język komunikatu: "pl", "en" albo "uk"
+        unit: jednostka lokalna (domyślnie Kampus PW)
     """
     from tools.broadcast import broadcast_alert
-    g = report_group(location, people, needs)
+    g = report_group(location, people, needs, unit=unit)
     results, todo = [], [assign_evacuation(g["group_id"])]
     while todo:
         a = todo.pop()

@@ -12,7 +12,7 @@ import re
 import string
 
 from audio.templates import T, build_message, tr
-from core.config import REDUCED_SPEED_MPS, WALK_SPEED_MPS
+from core.config import DEFAULT_UNIT, REDUCED_SPEED_MPS, WALK_SPEED_MPS
 from core.db import ensure_db, get_conn
 from core.geo import geocode, haversine_m, sector_of
 from core.scenarios import ALL_CLEAR_STEPS, CHEMICAL_SEALED, STAY_IN_PLACE, THREATS, cite, time_budget_min
@@ -58,7 +58,7 @@ def _parse_list(text: str) -> list[str]:
 
 def register_resident(name: str, location: str, needs: str = "", people: int = 1, code: str = "",
                       age_info: str = "", floor: int = 0, has_elevator: bool = False,
-                      details: str = "") -> dict:
+                      details: str = "", unit: str = DEFAULT_UNIT) -> dict:
     """Rejestruje mieszkańca przed kryzysem (standardowe pola + wolny opis do analizy przez AI).
     Zwraca kod do „Mojej instrukcji”."""
     ensure_db()
@@ -68,11 +68,12 @@ def register_resident(name: str, location: str, needs: str = "", people: int = 1
         from core.db import nearest_router
         cur = conn.execute(
             """INSERT INTO residents (code, name, location, lat, lon, people, needs,
-                                      age_info, floor, has_elevator, details, router_id)
-               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                      age_info, floor, has_elevator, details, unit, router_id)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (code, name.strip(), place["matched"], place["lat"], place["lon"],
              max(1, int(people)), needs or None, (age_info or "").strip() or None,
              max(0, int(floor)), int(bool(has_elevator)), (details or "").strip() or None,
+             (unit or DEFAULT_UNIT).strip() or DEFAULT_UNIT,
              nearest_router(conn, place["lat"], place["lon"])),
         )
         rid = cur.lastrowid
@@ -82,6 +83,7 @@ def register_resident(name: str, location: str, needs: str = "", people: int = 1
     from core.backup import backup
     backup("register_resident")
     return {"resident_id": rid, "code": code, "location": place["matched"],
+            "unit": (unit or DEFAULT_UNIT).strip() or DEFAULT_UNIT,
             "needs_ai_review": bool((details or "").strip()), "source": SOURCE}
 
 
@@ -102,11 +104,11 @@ def plan_residents(only_id: int | None = None) -> dict:
                     conn.execute("UPDATE groups SET status = 'released' WHERE id = ?", (old["id"],))
             needs = r["needs"] or ""
             cur = conn.execute(
-                """INSERT INTO groups (location, sector, lat, lon, people, needs, step_free, reduced, router_id)
-                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                """INSERT INTO groups (location, sector, lat, lon, people, needs, step_free, reduced, unit, router_id)
+                   VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 (r["location"], sector_of(r["lat"], r["lon"]), r["lat"], r["lon"], r["people"], needs,
                  int(bool(_NEEDS_STEP_FREE.search(needs))), int(bool(_NEEDS_SLOW.search(needs))),
-                 r["router_id"]))
+                 r.get("unit") or DEFAULT_UNIT, r["router_id"]))
             g = dict(conn.execute("SELECT * FROM groups WHERE id = ?", (cur.lastrowid,)).fetchone())
             out = _assign(conn, g)
             conn.execute("UPDATE residents SET group_id = ?, ai_advice = NULL WHERE id = ?", (g["id"], r["id"]))
@@ -149,6 +151,7 @@ def personal_instruction(code: str, language: str = "pl") -> dict:
             if r["router_id"] else None
         ai_advice = json.loads(r["ai_advice"]) if r.get("ai_advice") else None
         base = {"found": True, "code": r["code"], "name": r["name"], "location": r["location"], "people": r["people"],
+                "unit": r.get("unit") or DEFAULT_UNIT,
                 "router": dict(rt) if rt else None,
                 "needs": r["needs"], "age_info": r.get("age_info"), "floor": r.get("floor") or 0,
                 "has_elevator": bool(r.get("has_elevator")), "details": r.get("details"),
@@ -300,7 +303,7 @@ def _norm_threat(raw: str) -> str:
 
 def assess_personal_situation(location: str, threat: str, situation: str = "",
                               floor: int = 0, has_elevator: bool = False,
-                              power_outage: bool = False) -> dict:
+                              power_outage: bool = False, unit: str = DEFAULT_UNIT) -> dict:
     """Ocenia konkretną, indywidualną sytuację mieszkańca pytającego o siebie (bez podawania kodu rejestracji):
     liczy realny czas zejścia z piętra i marszu po grafie OSM (uwzględniając wolne tempo/wózek),
     porównuje z limitem czasu dla zagrożenia i dołącza pasujące sekcje procedur ze źródłami.
@@ -384,12 +387,12 @@ def assess_personal_situation(location: str, threat: str, situation: str = "",
         with get_conn() as conn:
             cur = conn.execute(
                 """INSERT INTO groups (location, sector, lat, lon, people, needs, step_free, reduced,
-                                       decision, shelter_id, walk_min, route, route_nodes, streets, reason, status)
-                   VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'assigned')""",
+                                       decision, shelter_id, walk_min, route, route_nodes, streets, reason, status, unit)
+                   VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, 'assigned', ?)""",
                 (place["matched"], sector_of(place["lat"], place["lon"]), place["lat"], place["lon"],
                  sit or None, int(step_free), int(reduced), dec, esc_walk,
                  json.dumps(esc_route), json.dumps(esc_nodes),
-                 json.dumps(esc_streets, ensure_ascii=False), reason),
+                 json.dumps(esc_streets, ensure_ascii=False), reason, unit or DEFAULT_UNIT),
             )
             gid = cur.lastrowid
         return {
@@ -456,7 +459,7 @@ def assess_personal_situation(location: str, threat: str, situation: str = "",
                   + (f" + schody {stair_min} min = {total_best} min" if stair_min else "")
                   + f" (limit dla {THREATS[th]['label']}: {budget} min). Trasa: {', '.join(chosen_streets) or 'najkrótsza bezpieczna droga'}.")
         base_steps = [
-            f"Zabierz tylko najpotrzebniejsze rzeczy pod ręką (dokumenty, leki, telefon).",
+            "Zabierz tylko najpotrzebniejsze rzeczy pod ręką (dokumenty, leki, telefon).",
             f"Idź pieszo: {', '.join(chosen_streets)}." if chosen_streets else "Idź pieszo najkrótszą bezpieczną drogą.",
             f"Wejdź do schronienia: {s['name']} (ok. {total_best} min). Nie korzystaj z windy.",
         ]
@@ -483,13 +486,13 @@ def assess_personal_situation(location: str, threat: str, situation: str = "",
                     _save_load(conn, chosen_nodes, 1)
         cur = conn.execute(
             """INSERT INTO groups (location, sector, lat, lon, people, needs, step_free, reduced,
-                                   decision, shelter_id, walk_min, route, route_nodes, streets, reason, status)
-               VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'assigned')""",
+                                   decision, shelter_id, walk_min, route, route_nodes, streets, reason, status, unit)
+               VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'assigned', ?)""",
             (place["matched"], sector_of(place["lat"], place["lon"]), place["lat"], place["lon"],
              sit or None, int(step_free), int(reduced), dec, sh_id,
              total_best if chosen_shelter else 0,
              json.dumps(chosen_route), json.dumps(chosen_nodes),
-             json.dumps(chosen_streets, ensure_ascii=False), reason),
+             json.dumps(chosen_streets, ensure_ascii=False), reason, unit or DEFAULT_UNIT),
         )
         gid = cur.lastrowid
 
@@ -514,6 +517,53 @@ def assess_personal_situation(location: str, threat: str, situation: str = "",
         "procedures": procs.get("matches", []),
         "source": sources,
     }
+
+
+def submit_pending_report(location: str, threat_type: str, description: str = "",
+                          reporter_code: str = "", unit: str = DEFAULT_UNIT) -> dict:
+    """Zapisuje zgłoszenie mieszkańca do kolejki weryfikacji administratora (bez natychmiastowej zmiany
+    alarmu czy mapy dla innych osób)."""
+    ensure_db()
+    place = geocode(location)
+    with get_conn() as conn:
+        cur = conn.execute(
+            """INSERT INTO pending_reports (unit, reporter_code, location, threat_type, description, status)
+               VALUES (?, ?, ?, ?, ?, 'pending')""",
+            ((unit or DEFAULT_UNIT).strip() or DEFAULT_UNIT, (reporter_code or "").strip().upper() or None,
+             place["matched"], threat_type, (description or "").strip() or None),
+        )
+        rid = cur.lastrowid
+    return {"report_id": rid, "status": "pending", "location": place["matched"],
+            "threat_type": threat_type, "unit": unit or DEFAULT_UNIT, "source": SOURCE}
+
+
+def resolve_pending_report(report_id: int, approve: bool) -> dict:
+    """Zatwierdza lub odrzuca zgłoszenie mieszkańca (wywoływane wyłącznie przez zalogowanego administratora)."""
+    ensure_db()
+    with get_conn() as conn:
+        row = conn.execute("SELECT * FROM pending_reports WHERE id = ?", (int(report_id),)).fetchone()
+        if not row:
+            raise ValueError(f"Brak zgłoszenia nr {report_id}.")
+        row = dict(row)
+        if not approve:
+            conn.execute("UPDATE pending_reports SET status = 'rejected' WHERE id = ?", (row["id"],))
+            return {"report_id": row["id"], "status": "rejected"}
+        conn.execute("UPDATE pending_reports SET status = 'approved' WHERE id = ?", (row["id"],))
+
+    from core.scenarios import HAZARDS
+    from tools.evacuation import add_hazard, set_threat
+    th = row["threat_type"]
+    result = {}
+    if th in ("ballistic", "cruise", "drone"):
+        with get_conn() as conn:
+            phase = _alert(conn)["phase"]
+        if phase != "alarm":
+            set_threat(th, False)
+        result = add_hazard("strike", row["location"], 200,
+                            row.get("description") or f"zatwierdzone zgłoszenie ({th})")
+    elif th in HAZARDS:
+        result = add_hazard(th, row["location"], 0, row.get("description") or f"zatwierdzone zgłoszenie ({th})")
+    return {"report_id": row["id"], "status": "approved", "result": result}
 
 
 def save_resident_advice(code: str, decision: str, summary: str, steps: str,

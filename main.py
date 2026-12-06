@@ -17,7 +17,18 @@ sys.path.insert(0, str(ROOT))
 os.chdir(ROOT)
 
 
+def _force_utf8() -> None:
+    """Wymusza UTF-8 na stdin/stdout/stderr (na Windows cp1250 psuje polskie znaki w ACP i CLI)."""
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            try:
+                stream.reconfigure(encoding="utf-8", errors="replace")
+            except Exception:  # noqa: BLE001
+                pass
+
+
 def run_acp() -> None:
+    _force_utf8()
     protocol_out = sys.stdout
     sys.stdout = sys.stderr                # żadne print() nie może zepsuć protokołu na stdout
     from core.db import ensure_db
@@ -31,6 +42,7 @@ def run_acp() -> None:
 
 
 def run_cli() -> None:
+    _force_utf8()
     from core.db import ensure_db
     from tools.routing import get_router
     from agent.llm import Agent, warm_up
@@ -62,6 +74,7 @@ def run_cli() -> None:
 
 
 if __name__ == "__main__":
+    _force_utf8()
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--cli", action="store_true", help="tryb terminalowy")
     p.add_argument("--init-db", action="store_true", help="utwórz bazę od zera")

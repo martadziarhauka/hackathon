@@ -287,6 +287,59 @@ def test_no_route_segment_clips_fire_or_gas_and_fire_escape_route():
     assert all(haversine_m(end_lat, end_lon, h["lat"], h["lon"]) > h["radius_m"] for h in hazards), esc
 
 
+# ── 16. Zgoda operatora, brak mutacji os.environ, kolejka zgłoszeń, ACL mieszkańca i ścisły geokoder ──
+def test_security_approvals_pending_reports_and_geocoder():
+    from core.geo import geocode
+    from core.runtime import scoped_approver
+    from tools.contracts import USER_TOOL_NAMES
+    from tools.residents import resolve_pending_report, submit_pending_report
+    _fresh()
+    # 1) Bez zgody operatora set_threat i add_hazard są blokowane (nie zmieniają bazy!)
+    with scoped_approver(lambda t, d: False):
+        r_al = ev.set_threat("ballistic")
+        assert r_al.get("approved") is False, r_al
+        r_hz = ev.add_hazard("fire", "Tamka", 150, "niezatwierdzone")
+        assert r_hz.get("approved") is False, r_hz
+    with get_conn() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM hazards").fetchone()[0] == 0
+    # 2) Mieszkaniec wysyła zgłoszenie do kolejki (pending_reports) – dopóki admin nie zatwierdzi, mapa się nie zmienia
+    rep = submit_pending_report("Tamka", "fire", "dym z budynku", reporter_code="PW01", unit="Kampus PW")
+    assert rep["status"] == "pending"
+    with get_conn() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM hazards").fetchone()[0] == 0
+    with scoped_approver(lambda t, d: True):
+        resolved = resolve_pending_report(rep["report_id"], approve=True)
+    assert resolved["status"] == "approved"
+    with get_conn() as conn:
+        assert conn.execute("SELECT COUNT(*) FROM hazards WHERE location = 'Tamka'").fetchone()[0] == 1
+    # 3) Publiczny zestaw narzędzi mieszkańca nie zawiera żadnych narzędzi operatorskich
+    for forbidden in ("set_threat", "all_clear", "add_hazard", "broadcast_alert", "evacuate_group", "find_person"):
+        assert forbidden not in USER_TOOL_NAMES
+    # 4) Geokoder: Pole Mokotowskie dokładnie, a nieistniejące / spoza obszaru rzucają ValueError
+    assert geocode("Pole Mokotowskie")["matched"] == "Pole Mokotowskie"
+    for bad_addr in ("Wilanów", "Park Skaryszewski", "Ulica Zmyślona"):
+        try:
+            hit = geocode(bad_addr)
+            raise AssertionError(f"Błędne dopasowanie {bad_addr} -> {hit}")
+        except ValueError:
+            pass
+
+
+# ── 17. Mapa 100% offline: generuje pełny graf ulic i ZERO zewnętrznych URL-i (http/https) ──
+def test_offline_map_has_zero_external_urls():
+    from ui.offline_map import build_offline_map_html
+    html_out = build_offline_map_html(
+        hazards=[{"lat": 52.222, "lon": 21.011, "radius_m": 150, "color": "#e63946",
+                  "fill": "#e639464d", "icon": "🔥", "label": "Pożar"}],
+        shelters=[{"lat": 52.2186, "lon": 21.0153, "name": "Politechnika", "kind": "metro",
+                   "color": "#16a34a", "tooltip": "Politechnika"}],
+        routes=[{"points": [[52.220, 21.011], [52.219, 21.015]], "color": "#0077b6", "tooltip": "Trasa"}],
+        markers=[{"lat": 52.220, "lon": 21.011, "text": "🚶 START", "bg": "#0077b6", "tooltip": "Start"}],
+    )
+    assert "<canvas" in html_out and len(html_out) > 50_000
+    assert "http://" not in html_out and "https://" not in html_out, "Mapa zawiera zewnętrzny URL!"
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in list(globals().items()) if n.startswith("test_") and callable(f)]
     failed = 0

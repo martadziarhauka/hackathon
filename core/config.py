@@ -35,6 +35,11 @@ SECTORS = {
     "Most Poniatowskiego": (52.2330, 21.0400),
 }
 
+# Lokalne jednostki / sieci (administrator widzi WYŁĄCZNIE osoby ze swojej jednostki – bez internetu)
+UNITS = ["Kampus PW", "Akademik Nowowiejska", "Szkoła Powiśle", "Osiedle Śródmieście"]
+DEFAULT_UNIT = os.environ.get("KOORDYNATOR_ADMIN_UNIT", UNITS[0])
+ADMIN_PIN = os.environ.get("KOORDYNATOR_ADMIN_PIN", "admin2026")
+
 # ── Lokalny model językowy ───────────────────────────────────────────────
 OLLAMA_MODEL = "qwen2.5:7b"
 OLLAMA_OPTIONS = {"temperature": 0.1, "num_ctx": 8192}

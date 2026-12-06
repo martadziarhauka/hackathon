@@ -1,32 +1,35 @@
 """
-Panel administratora / koordynatora: mapa na żywo z kierunkami ewakuacji, centrum dowodzenia
-(AI + szybkie akcje), komunikaty wizualne, mieszkańcy, rodziny, symulacja i czarna skrzynka.
-Czyta i zapisuje tę samą lokalną bazę co agent ACP i strona użytkownika na telefonie.
+Panel Administratora lokalnej jednostki (szkoła / uczelnia / akademik / osiedle).
+Uruchamiany TYLKO lokalnie (127.0.0.1) i chroniony hasłem (KOORDYNATOR_ADMIN_PIN).
+Administrator widzi WYŁĄCZNIE osoby i zgłoszenia ze swojej jednostki (bez danych z innych sieci
+i bez fikcyjnego globalnego zapełnienia wszystkich schronów w mieście przy braku internetu).
 
-    streamlit run ui/dashboard.py --server.address 0.0.0.0
+    streamlit run ui/dashboard.py --server.port 8501 --server.address 127.0.0.1
 """
+import hmac
 import html
 import json
-import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-import folium  # noqa: E402
 import streamlit as st  # noqa: E402
 import streamlit.components.v1 as components  # noqa: E402
-from folium.plugins import AntPath, Fullscreen, HeatMap, MarkerCluster  # noqa: E402
 
 from agent.blackbox import tail  # noqa: E402
 from audio.templates import ICONS  # noqa: E402
-from core.config import CHEMICAL_UNDERGROUND_BAN_FACTOR, MAP_CENTER, MAP_ZOOM, OUTPUTS  # noqa: E402
+from core.config import (ADMIN_PIN, CHEMICAL_UNDERGROUND_BAN_FACTOR, DEFAULT_UNIT,  # noqa: E402
+                         OUTPUTS, UNITS)
 from core.db import db_fingerprint, ensure_db, get_conn, init_db  # noqa: E402
 from core.geo import all_places  # noqa: E402
+from core.runtime import scoped_approver  # noqa: E402
 from core.scenarios import HAZARDS, THREATS  # noqa: E402
 from tools.evacuation import (add_hazard, all_clear, evacuate_group,  # noqa: E402
                               report_shelter_status, set_threat)
 from tools.planner import shelter_problems  # noqa: E402
+from tools.residents import resolve_pending_report  # noqa: E402
+from ui.offline_map import build_offline_map_html  # noqa: E402
 
 st.set_page_config(page_title="Panel Administratora – Koordynator Ewakuacji", page_icon="🚨", layout="wide")
 ensure_db()
@@ -36,6 +39,26 @@ HAZARD_COLORS = {"strike": "#d00000", "fire": "#e63946", "collapse": "#8d6e63", 
 HAZARD_ICONS = {"strike": "💥", "fire": "🔥", "collapse": "🏚️", "uxo": "💣",
                 "chemical": "☣️", "flood": "🌊", "radiation": "☢️"}
 PHASE = {"alarm": ("ALARM", "#d00000"), "all_clear": ("ALARM ODWOŁANY", "#2b9348"), "none": ("SPOKÓJ", "#457b9d")}
+
+# ── Brama logowania (chroni dane osobowe, czarną skrzynkę i sterowanie) ───
+if not st.session_state.get("admin_auth"):
+    st.title("🔐 Panel Administratora – Logowanie")
+    st.caption("Dostęp wyłącznie dla koordynatora lokalnej jednostki (uczelnia / akademik / szkoła / osiedle). "
+               "Uruchamiaj panel na `127.0.0.1` (hasło ustawiane przez zmienną `KOORDYNATOR_ADMIN_PIN`, domyślnie `admin2026`).")
+    with st.form("admin_login"):
+        chosen_unit = st.selectbox("Twoja jednostka lokalna", UNITS,
+                                   index=UNITS.index(DEFAULT_UNIT) if DEFAULT_UNIT in UNITS else 0)
+        pin = st.text_input("Hasło / PIN administratora", type="password")
+        if st.form_submit_button("Zaloguj", type="primary"):
+            if hmac.compare_digest(pin.strip(), ADMIN_PIN):
+                st.session_state["admin_auth"] = True
+                st.session_state["admin_unit"] = chosen_unit
+                st.rerun()
+            else:
+                st.error("Nieprawidłowe hasło administratora.")
+    st.stop()
+
+ADMIN_UNIT = st.session_state.get("admin_unit", DEFAULT_UNIT)
 
 
 @st.cache_resource
@@ -54,22 +77,12 @@ def q(sql, *args):
         return [dict(r) for r in conn.execute(sql, args)]
 
 
-def _with_auto_approve(fn, *args, **kwargs):
-    prev = os.environ.get("KOORDYNATOR_AUTO_APPROVE")
-    os.environ["KOORDYNATOR_AUTO_APPROVE"] = "1"
-    try:
-        return fn(*args, **kwargs)
-    finally:
-        if prev is None:
-            os.environ.pop("KOORDYNATOR_AUTO_APPROVE", None)
-        else:
-            os.environ["KOORDYNATOR_AUTO_APPROVE"] = prev
-
-
 alert = q("SELECT * FROM alert_state WHERE id = 1")[0]
 shelters = q("SELECT * FROM shelters")
 hazards = q("SELECT * FROM hazards WHERE active = 1")
-groups = q("SELECT * FROM groups")
+# Administrator widzi WYŁĄCZNIE grupy, mieszkańców i zgłoszenia ze SWOJEJ jednostki lokalnej
+groups = q("SELECT * FROM groups WHERE unit = ?", ADMIN_UNIT)
+pending = q("SELECT * FROM pending_reports WHERE unit = ? AND status = 'pending' ORDER BY id DESC", ADMIN_UNIT)
 critical = q("SELECT * FROM critical_sites")
 broadcasts = q("SELECT * FROM broadcasts ORDER BY id DESC LIMIT 20")
 
@@ -78,48 +91,72 @@ label, color = PHASE.get(alert["phase"], PHASE["none"])
 threat = THREATS.get(alert["threat"] or "", {}).get("label", "")
 outage = " · BRAK PRĄDU" if alert["power_outage"] else ""
 st.markdown(f"<div style='background:{color};color:white;padding:14px 20px;border-radius:8px;"
-            f"font-size:28px;font-weight:800'>🚨 {html.escape(label)} "
-            f"{('– ' + html.escape(threat)) if threat else ''}{outage}</div>",
+            f"font-size:26px;font-weight:800'>🚨 {html.escape(label)} "
+            f"{('– ' + html.escape(threat)) if threat else ''}{outage} · Jednostka: {html.escape(ADMIN_UNIT)}</div>",
             unsafe_allow_html=True)
 
-in_shelters = sum(g["people"] for g in groups if g["decision"] in ("shelter", "evacuate_outside") and g["status"] == "assigned")
+in_evac = sum(g["people"] for g in groups if g["decision"] in ("shelter", "evacuate_outside") and g["status"] == "assigned")
 stay = sum(g["people"] for g in groups if g["decision"] in ("stay_in_place", "stay_sealed", "move_upstairs") and g["status"] == "assigned")
 c1, c2, c3, c4 = st.columns(4)
-c1.metric("Osoby ewakuowane (na mapie)", in_shelters)
-c2.metric("Osoby: zostań w budynku", stay)
-c3.metric("Aktywne strefy zagrożenia", len(hazards))
-full = sum(1 for s in shelters if s["type"] != "open_space" and (s["status"] != "open" or s["occupancy"] >= s["capacity"]))
-c4.metric("Schrony pełne / zamknięte", full)
+c1.metric(f"Ewakuowani ({ADMIN_UNIT})", in_evac)
+c2.metric(f"Zostań w budynku ({ADMIN_UNIT})", stay)
+c3.metric("Zgłoszenia do zatwierdzenia", len(pending))
+c4.metric("Aktywne strefy zagrożenia", len(hazards))
 
-# ── Panel sterowania administratora (zmiany od razu na mapie) ─────────────
-with st.expander("⚡ Panel Administratora – zgłaszanie zagrożeń, alarm i czat z AI", expanded=True):
+# ── Oczekujące zgłoszenia od mieszkańców (wymagają zgody administratora) ──
+if pending:
+    st.warning(f"📥 Masz {len(pending)} niezatwierdzone zgłoszenia od mieszkańców z jednostki **{ADMIN_UNIT}**:")
+    for pr in pending:
+        p1, p2, p3 = st.columns([5, 1, 1])
+        p1.write(f"**#{pr['id']}** ({pr['created_at'][11:16]}) · **{pr['location']}** · typ: `{pr['threat_type']}`"
+                 + (f" · kod: `{pr['reporter_code']}`" if pr.get("reporter_code") else "")
+                 + (f" — {pr['description']}" if pr.get("description") else ""))
+        if p2.button("✅ Zatwierdź", key=f"appr_{pr['id']}", use_container_width=True):
+            with scoped_approver(lambda t, d: True):
+                resolve_pending_report(pr["id"], approve=True)
+            st.session_state["admin_msg"] = f"Zatwierdzono zgłoszenie #{pr['id']} ({pr['location']}) – strefa dodana na mapę."
+            st.rerun()
+        if p3.button("❌ Odrzuć", key=f"rej_{pr['id']}", use_container_width=True):
+            resolve_pending_report(pr["id"], approve=False)
+            st.session_state["admin_msg"] = f"Odrzucono zgłoszenie #{pr['id']}."
+            st.rerun()
+
+# ── Panel sterowania administratora ───────────────────────────────────────
+with st.expander("⚡ Panel Administratora – alarm, strefy zagrożenia i czat AI", expanded=True):
     act_ai, act_alarm, act_haz, act_grp = st.tabs([
-        "🤖 Zgłoś / zapytaj lokalne AI",
+        "🤖 Czat z lokalnym AI",
         "🚨 Alarm / Odwołanie",
         "🔥 Dodaj strefę zagrożenia",
-        "👥 Ewakuuj grupę / Stan schronu",
+        "👥 Ewakuuj grupę / Zgłoś zamknięty schron",
     ])
 
     with act_ai:
         with st.form("admin_ai_form", clear_on_submit=True):
             prompt = st.text_input(
-                "Wpisz zgłoszenie lub polecenie po polsku (np. „Alert RCB: drony”, „Pożar na Książęcej”, „120 osób na Tamce”)",
-                placeholder="Np. Uderzenie i pożar na Placu Trzech Krzyży! albo Przeanalizuj przypadek SE01",
+                "Polecenie lub zgłoszenie dla lokalnego Agenta AI",
+                placeholder="Np. Przeanalizuj przypadek mieszkańca KS01 albo Pożar na Książęcej",
+            )
+            approve_actions = st.checkbox(
+                "Zatwierdzam krytyczne akcje wywołane przez to polecenie (alarm / strefa / komunikat)",
+                value=False,
+                help="Domyślnie wyłączone: bez tego agent nie ogłosi alarmu ani nie nada komunikatu bez zgody. "
+                     "Interaktywne zatwierdzanie krok po kroku działa także w JetBrains IDE (Air / ACP).",
             )
             send_ai = st.form_submit_button("Wyślij do lokalnego Agenta AI (Ollama)", use_container_width=True)
         if send_ai and prompt.strip():
-            with st.spinner("Lokalny model AI przetwarza zgłoszenie i aktualizuje mapę…"):
+            with st.spinner("Lokalny model AI przetwarza zgłoszenie…"):
                 try:
                     from agent.llm import Agent
                     if "admin_agent" not in st.session_state:
-                        st.session_state["admin_agent"] = Agent(session_id="admin_ui")
+                        st.session_state["admin_agent"] = Agent(session_id=f"admin_{ADMIN_UNIT}")
                     calls = []
 
                     def _on_ev(kind, data):
                         if kind == "tool_call":
                             calls.append(f"{data['name']}({json.dumps(data['arguments'], ensure_ascii=False)})")
 
-                    ans = _with_auto_approve(st.session_state["admin_agent"].run_turn, prompt.strip(), _on_ev)
+                    with scoped_approver(lambda t, d: bool(approve_actions)):
+                        ans = st.session_state["admin_agent"].run_turn(prompt.strip(), _on_ev)
                     st.session_state["admin_ai_last"] = {"prompt": prompt.strip(), "calls": calls, "answer": ans}
                     st.rerun()
                 except Exception as e:  # noqa: BLE001
@@ -134,17 +171,20 @@ with st.expander("⚡ Panel Administratora – zgłaszanie zagrożeń, alarm i c
         a1, a2, a3, a4 = st.columns([2, 2, 1, 1])
         th_choice = a1.selectbox("Rodzaj zagrożenia", list(THREATS),
                                  format_func=lambda k: f"{THREATS[k]['label']} (limit {THREATS[k]['time_budget_min']} min)")
-        atk_loc = a2.selectbox("Teren zaatakowany (zaznaczy koło na mapie)",
+        atk_loc = a2.selectbox("Teren zaatakowany (koło na mapie)",
                                ["(cała dzielnica – bez punktu)"] + place_names())
         outage_chk = a3.checkbox("Brak prądu", value=bool(alert["power_outage"]))
         if a4.button("🚨 Ogłoś alarm", type="primary", use_container_width=True):
-            _with_auto_approve(set_threat, th_choice, outage_chk)
-            if atk_loc != "(cała dzielnica – bez punktu)":
-                _with_auto_approve(add_hazard, "strike", atk_loc, 200, f"teren zaatakowany ({THREATS[th_choice]['label']})")
+            with scoped_approver(lambda t, d: True):
+                set_threat(th_choice, outage_chk)
+                if atk_loc != "(cała dzielnica – bez punktu)":
+                    add_hazard("strike", atk_loc, 200, f"teren zaatakowany ({THREATS[th_choice]['label']})")
             st.rerun()
+        confirm_clear = st.checkbox("Potwierdzam oficjalne odwołanie alarmu", value=False)
         b1, b2 = st.columns(2)
-        if b1.button("✅ Odwołaj alarm", use_container_width=True):
-            _with_auto_approve(all_clear)
+        if b1.button("✅ Odwołaj alarm", use_container_width=True, disabled=not confirm_clear):
+            with scoped_approver(lambda t, d: True):
+                all_clear()
             st.rerun()
         if b2.button("🔄 Resetuj bazę demo do stanu początkowego", use_container_width=True):
             init_db()
@@ -161,7 +201,8 @@ with st.expander("⚡ Panel Administratora – zgłaszanie zagrożeń, alarm i c
             h_rad = h3.number_input("Promień [m]", 0, 1500, 0, step=50, help="0 = domyślny dla typu")
             h_desc = st.text_input("Opis (opcjonalnie)", placeholder="np. pożar budynku, dym, uszkodzona cysterna")
             if st.form_submit_button("🔥 Dodaj strefę na mapę i przelicz trasy", use_container_width=True):
-                res = _with_auto_approve(add_hazard, h_type, h_loc, int(h_rad), h_desc)
+                with scoped_approver(lambda t, d: True):
+                    res = add_hazard(h_type, h_loc, int(h_rad), h_desc)
                 st.session_state["admin_msg"] = res.get("summary")
                 st.rerun()
 
@@ -169,40 +210,52 @@ with st.expander("⚡ Panel Administratora – zgłaszanie zagrożeń, alarm i c
         gcol, scol = st.columns(2)
         with gcol:
             with st.form("admin_group_form"):
-                st.markdown("**Skieruj grupę ludzi**")
+                st.markdown(f"**Skieruj grupę z jednostki {ADMIN_UNIT}**")
                 g_loc = st.selectbox("Miejsce grupy", place_names(),
                                      index=place_names().index("Plac Politechniki") if "Plac Politechniki" in place_names() else 0)
                 g_ppl = st.number_input("Liczba osób", 1, 1000, 60)
                 g_needs = st.text_input("Potrzeby", placeholder="np. wózek, seniorzy (albo puste)")
                 if st.form_submit_button("👥 Wyznacz trasę i pokaż na mapie", use_container_width=True):
                     try:
-                        if alert["phase"] != "alarm":
-                            _with_auto_approve(set_threat, "cruise", False)
-                        res = _with_auto_approve(evacuate_group, g_loc, int(g_ppl), g_needs)
+                        with scoped_approver(lambda t, d: True):
+                            if alert["phase"] != "alarm":
+                                set_threat("cruise", False)
+                            res = evacuate_group(g_loc, int(g_ppl), g_needs, unit=ADMIN_UNIT)
                         st.session_state["admin_msg"] = res.get("summary")
                         st.rerun()
                     except Exception as e:  # noqa: BLE001
                         st.error(str(e))
         with scol:
             with st.form("admin_shelter_form"):
-                st.markdown("**Zmień stan schronu**")
+                st.markdown("**Zgłoś lokalnie zamknięty / zablokowany schron**")
                 sh_names = [s["name"] for s in shelters if s["type"] != "open_space"]
-                s_name = st.selectbox("Schron", sh_names)
-                s_stat = st.selectbox("Nowy status", ["closed", "full", "open"],
-                                      format_func=lambda k: {"closed": "zamknięty (przekieruj ludzi)",
-                                                             "full": "pełny", "open": "otwarty"}[k])
-                s_note = st.text_input("Powód", placeholder="np. wejście zablokowane")
-                if st.form_submit_button("🛡️ Zaktualizuj schron", use_container_width=True):
-                    res = _with_auto_approve(report_shelter_status, s_name, s_stat, s_note)
+                s_name = st.selectbox("Obiekt z lokalnej mapy OSM", sh_names)
+                s_stat = st.selectbox("Status lokalny", ["closed", "open"],
+                                      format_func=lambda k: {"closed": "zamknięty / wejście zablokowane",
+                                                             "open": "otwarty"}[k])
+                s_note = st.text_input("Powód", placeholder="np. wejście zablokowane gruzem")
+                if st.form_submit_button("🛡️ Zaktualizuj na mapie", use_container_width=True):
+                    with scoped_approver(lambda t, d: True):
+                        res = report_shelter_status(s_name, s_stat, s_note)
                     st.session_state["admin_msg"] = res.get("summary")
                     st.rerun()
 
 if st.session_state.get("admin_msg"):
     st.info(st.session_state.pop("admin_msg"))
 
-# ── Ustawienia widoku ─────────────────────────────────────────────────────
+# ── Sidebar: jednostka, wylogowanie i widok ───────────────────────────────
+st.sidebar.header(f"🏢 {ADMIN_UNIT}")
+new_unit = st.sidebar.selectbox("Zmień jednostkę", UNITS, index=UNITS.index(ADMIN_UNIT) if ADMIN_UNIT in UNITS else 0)
+if new_unit != ADMIN_UNIT:
+    st.session_state["admin_unit"] = new_unit
+    st.rerun()
+if st.sidebar.button("🚪 Wyloguj administratora"):
+    st.session_state["admin_auth"] = False
+    st.rerun()
+
+st.sidebar.divider()
 st.sidebar.header("Widok i odświeżanie")
-map_height = st.sidebar.slider("Wysokość mapy [px]", 450, 1200, 720, 50)
+map_height = st.sidebar.slider("Wysokość mapy [px]", 450, 1200, 700, 50)
 side_by_side = st.sidebar.checkbox("Komunikat obok mapy", value=False)
 live_sync = st.sidebar.checkbox("⚡ Odświeżaj mapę na żywo (co 3 s przy zmianie)", value=True)
 if st.sidebar.button("🔄 Odśwież teraz"):
@@ -213,14 +266,8 @@ if side_by_side:
 else:
     left, right = st.container(), st.container()
 
-# ── Mapa w czasie rzeczywistym z animowanymi kierunkami (AntPath) ─────────
+# ── Mapa w 100% OFFLINE (lokalny graf OSM + wyłącznie Twoja jednostka) ────
 with left:
-    fig = folium.Figure(width="100%", height=f"{map_height}px")
-    m = folium.Map(location=MAP_CENTER, zoom_start=MAP_ZOOM, tiles="OpenStreetMap",
-                   width="100%", height="100%").add_to(fig)
-    Fullscreen(position="topright", title="Pełny ekran", title_cancel="Zamknij").add_to(m)
-
-    # obciążenie ulic (mapa cieplna tłoku)
     r = router()
     heat = []
     with get_conn() as conn:
@@ -228,36 +275,21 @@ with left:
             mid = r._edge_mid.get((row["u"], row["v"]))
             if mid:
                 heat.append([mid[0], mid[1], row["people"]])
-    if heat:
-        HeatMap(heat, radius=12, blur=10, name="Tłok na ulicach").add_to(m)
 
-    # strefy zagrożenia (koło ZAKAZ PRZEJŚCIA + wyraźna ikona w środku)
+    haz_overlays = []
     for h in hazards:
-        hcol = HAZARD_COLORS.get(h["type"], "red")
+        hcol = HAZARD_COLORS.get(h["type"], "#d00000")
         hlab = f"⛔ ZAKAZ PRZEJŚCIA – {HAZARDS[h['type']]['label']}: {h['location']} (promień {int(h['radius_m'])} m)"
         if h.get("description"):
             hlab += f" – {h['description']}"
-        if h["type"] == "chemical":
-            folium.Circle(
-                [h["lat"], h["lon"]],
-                radius=h["radius_m"] * CHEMICAL_UNDERGROUND_BAN_FACTOR,
-                color="#7b2cbf", weight=2, dash_array="8 8", fill=True, fill_opacity=0.07,
-                tooltip=f"Strefa zakazu podziemi i piwnic (skażenie – {h['location']})",
-            ).add_to(m)
-        folium.Circle([h["lat"], h["lon"]], radius=h["radius_m"], color=hcol, weight=3, dash_array="6 4",
-                      fill=True, fill_opacity=0.38, tooltip=hlab).add_to(m)
-        folium.Marker(
-            [h["lat"], h["lon"]], tooltip=hlab,
-            icon=folium.DivIcon(html=f"<div style='font-size:24px;text-shadow:0 0 4px #fff'>"
-                                     f"{HAZARD_ICONS.get(h['type'], '⚠️')}</div>"),
-        ).add_to(m)
+        haz_overlays.append({
+            "lat": h["lat"], "lon": h["lon"], "radius_m": h["radius_m"],
+            "color": hcol, "fill": hcol + "4d", "icon": HAZARD_ICONS.get(h["type"], "⚠️"),
+            "label": hlab,
+            "ban_radius_m": h["radius_m"] * CHEMICAL_UNDERGROUND_BAN_FACTOR if h["type"] == "chemical" else 0,
+        })
 
-    for c in critical:
-        folium.CircleMarker([c["lat"], c["lon"]], radius=6, color="#555", fill=True,
-                            tooltip=f"Infrastruktura krytyczna: {c['name']}").add_to(m)
-
-    cluster = MarkerCluster(name="Wolne garaże podziemne", disableClusteringAtZoom=16,
-                            showCoverageOnHover=False, maxClusterRadius=45).add_to(m)
+    sh_overlays = []
     shelter_by_id = {s["id"]: s for s in shelters}
     for s in shelters:
         if s["type"] == "open_space":
@@ -265,21 +297,20 @@ with left:
         blocked = [pr for pr in shelter_problems(s, {"people": 0}, alert["threat"], hazards,
                                                  bool(alert["power_outage"]), check_capacity=False)
                    if "stref" in pr]
-        quiet = s["kind"] == "parking" and s["occupancy"] == 0 and s["status"] == "open" and not blocked
-        fill = s["occupancy"] / s["capacity"] if s["capacity"] else 1
-        col = "black" if blocked else "gray" if s["status"] == "closed" else \
-            "red" if fill >= 1 or s["status"] == "full" else "orange" if fill > 0.7 else "green"
-        icon = "train" if s["kind"] == "metro" else "car" if s["kind"] == "parking" else "home"
-        folium.Marker([s["lat"], s["lon"]], icon=folium.Icon(color=col, icon=icon, prefix="fa"),
-                      tooltip=f"{s['name']} – {s['occupancy']}/{s['capacity']} ({s['status']})"
-                              + (f" – NIEUŻYWANY: {blocked[0]}" if blocked else "")
-                              + (f" – zgłoszenie: {s['note']}" if s.get("note") else "")
-                              + (" ♿" if s["step_free"] else "")
-                              + (f" ⚠ blisko: {s['near_critical']}" if s["near_critical"] else "")
-                      ).add_to(cluster if quiet else m)
+        col = "#111827" if blocked else "#6b7280" if s["status"] == "closed" else "#16a34a"
+        tip = (f"{s['name']} ({s['kind']}, mapa offline OSM)"
+               + (" – ZAMKNIĘTY (zgłoszenie lokalne)" if s["status"] == "closed" else "")
+               + (f" – NIEUŻYWANY: {blocked[0]}" if blocked else "")
+               + (" · bez schodów ♿" if s["step_free"] else "")
+               + (f" · ⚠ blisko: {s['near_critical']}" if s["near_critical"] else ""))
+        sh_overlays.append({
+            "lat": s["lat"], "lon": s["lon"], "name": s["name"], "kind": s["kind"],
+            "color": col, "tooltip": tip,
+        })
 
-    # grupy i animowane kierunki ewakuacji (AntPath ściśle omija strefy zagrożenia)
     palette = ["#0077b6", "#2a9d8f", "#e76f51", "#6a4c93", "#d62828", "#f77f00", "#386641"]
+    route_overlays = []
+    marker_overlays = []
     for g in groups:
         if g["status"] != "assigned":
             continue
@@ -288,22 +319,16 @@ with left:
         sh = shelter_by_id.get(g["shelter_id"]) if g["shelter_id"] else None
         sh_name = sh["name"] if sh else ("bezpieczna strefa poza pożarem" if g["decision"] == "evacuate_outside" else g["decision"])
         if route and len(route) >= 2:
-            AntPath(
-                locations=route,
-                color=col,
-                pulse_color="#ffd60a",
-                weight=6,
-                opacity=0.9,
-                delay=650,
-                dash_array=[12, 20],
-                tooltip=f"EWAKUACJA: {g['location']} → {sh_name} ({g['people']} os., ok. {g['walk_min']} min)",
-            ).add_to(m)
+            route_overlays.append({
+                "points": route, "color": col,
+                "tooltip": f"EWAKUACJA ({ADMIN_UNIT}): {g['location']} → {sh_name} ({g['people']} os., ok. {g['walk_min']} min)",
+            })
             if g["decision"] == "evacuate_outside":
-                folium.Marker(
-                    route[-1],
-                    tooltip=f"CEL EWAKUACJI (poza pożarem): grupa #{g['id']}",
-                    icon=folium.Icon(color="green", icon="flag", prefix="fa"),
-                ).add_to(m)
+                marker_overlays.append({
+                    "lat": route[-1][0], "lon": route[-1][1],
+                    "text": "🏁 CEL (poza pożarem)", "bg": "#15803d",
+                    "tooltip": f"Bezpieczny punkt zbiórki poza strefą pożaru (grupa #{g['id']})",
+                })
         badge_map = {
             "shelter": ("♿ EWAKUACJA" if g["step_free"] else "🚶 EWAKUACJA", col),
             "evacuate_outside": ("🏃 UCIECZKA", "#e85d04"),
@@ -312,20 +337,26 @@ with left:
             "move_upstairs": ("⬆️ WYŻSZE PIĘTRO", "#0077b6"),
         }
         badge_txt, badge_bg = badge_map.get(g["decision"], ("👥 GRUPA", "#333"))
-        tip = f"#{g['id']} {g['location']} ({g['people']} os.) → {sh_name}: {g['reason'] or ''}"
-        folium.Marker(
-            [g["lat"], g["lon"]], tooltip=tip[:300],
-            icon=folium.DivIcon(
-                html=f"<div style='background:{badge_bg};color:#fff;padding:2px 6px;border-radius:10px;"
-                     f"font-size:11px;font-weight:800;white-space:nowrap;border:2px solid #fff;"
-                     f"box-shadow:0 1px 4px rgba(0,0,0,.4)'>{badge_txt} ({g['people']})</div>"
-            ),
-        ).add_to(m)
+        marker_overlays.append({
+            "lat": g["lat"], "lon": g["lon"],
+            "text": f"{badge_txt} ({g['people']})", "bg": badge_bg,
+            "halo_m": 30 if g["decision"] in ("stay_in_place", "stay_sealed", "move_upstairs") else 0,
+            "tooltip": f"#{g['id']} {g['location']} ({g['people']} os.) → {sh_name}: {g['reason'] or ''}"[:300],
+        })
 
-    components.html(fig.render(), height=map_height + 10)
-    st.caption("Legenda: animowane linie = kierunek ewakuacji (omija wszystkie koła zagrożeń!) · "
-               "⛔ 🔥/☣️/💥 = strefy ZAKAZ PRZEJŚCIA (fioletowy przerywany pierścień = zakaz podziemi przy gazie) · "
-               "🚶/♿/🏃 = ewakuacja w toku · 🏠 = zostań w budynku · 🔒 = uszczelnij · ⬆️ = wyższe piętro.")
+    map_html = build_offline_map_html(
+        hazards=haz_overlays,
+        shelters=sh_overlays,
+        routes=route_overlays,
+        markers=marker_overlays,
+        critical=[{"lat": c["lat"], "lon": c["lon"], "name": c["name"]} for c in critical],
+        heat=heat,
+        height=map_height,
+    )
+    components.html(map_html, height=map_height + 6)
+    st.caption(f"Mapa 100% offline (lokalny graf ulic OSM, zero połączeń z internetem) · widok jednostki: **{ADMIN_UNIT}**. "
+               "Animowane linie ze strzałkami = kierunek ewakuacji (omija wszystkie koła zagrożeń) · "
+               "⛔ 🔥/☣️/💥/🌊/☢️ = ZAKAZ PRZEJŚCIA · 🟢 M/P = metro / garaż podziemny.")
 
 # ── Komunikaty wizualne (dla osób niesłyszących) ─────────────────────────
 with right:
@@ -352,19 +383,33 @@ with right:
     else:
         st.info("Brak nadanych komunikatów.")
 
-    st.subheader("Ostatnie komunikaty")
-    for b in broadcasts[:8]:
-        st.write(f"**#{b['id']}** {b['created_at'][11:16]} · {b['sector']} · {b['kind']} – {b['text'][:110]}…")
-
-# ── Zakładki szczegółowe ──────────────────────────────────────────────────
-t1, t2, t5, t3, t4 = st.tabs(["Schrony", "Rodziny", "Mieszkańcy (instrukcje w telefonach)",
-                              "Symulacja „przed i po”", "Czarna skrzynka"])
-with t1:
-    st.dataframe([{"schron": s["name"], "rodzaj": s["kind"], "zapełnienie": f"{s['occupancy']}/{s['capacity']}",
-                   "status": s["status"], "bez schodów": "tak" if s["step_free"] else "nie",
-                   "blisko infrastruktury krytycznej": s["near_critical"] or ""}
-                  for s in shelters if s["type"] != "open_space"], use_container_width=True)
-with t2:
+# ── Zakładki: TYLKO osoby z własnej jednostki + symulacja + czarna skrzynka ──
+t_res, t_fam, t_sim, t_bb = st.tabs([
+    f"Mieszkańcy ({ADMIN_UNIT})", "Rejestr rodzin", "Symulacja „przed i po”", "Czarna skrzynka",
+])
+with t_res:
+    st.caption(f"Widzisz WYŁĄCZNIE osoby zarejestrowane w Twojej lokalnej jednostce (**{ADMIN_UNIT}**). "
+               "Poziom 1 = szybki plan z góry · Poziom 2 = indywidualna analiza AI dla nietypowych profili.")
+    res_rows = q("""SELECT r.code AS kod, r.name AS osoba, r.location AS miejsce, r.floor AS piętro,
+                           r.people AS osób, r.needs AS potrzeby, r.details AS opis_dla_AI,
+                           g.decision AS plan_standardowy, s.name AS schron, g.walk_min AS minut,
+                           CASE WHEN r.ai_advice IS NOT NULL THEN '✅ plan AI'
+                                WHEN r.details IS NOT NULL AND TRIM(r.details) != '' THEN '⚠️ wymaga AI'
+                                ELSE '— standard' END AS status_AI
+                    FROM residents r LEFT JOIN groups g ON g.id = r.group_id
+                    LEFT JOIN shelters s ON s.id = g.shelter_id
+                    WHERE r.unit = ? ORDER BY r.id""", ADMIN_UNIT)
+    st.dataframe(res_rows, use_container_width=True)
+    with_ai = q("SELECT code, name, details, ai_advice FROM residents WHERE unit = ? AND ai_advice IS NOT NULL ORDER BY id",
+                ADMIN_UNIT)
+    if with_ai:
+        with st.expander(f"Zapisane indywidualne plany AI ({len(with_ai)})"):
+            for r_row in with_ai:
+                adv = json.loads(r_row["ai_advice"])
+                st.markdown(f"**{r_row['code']} – {r_row['name']}** (`{adv.get('decision')}`): {adv.get('summary')}")
+                for st_txt in adv.get("steps") or []:
+                    st.write(f"- {st_txt}")
+with t_fam:
     from tools.families import unaccompanied_minors
     minors = unaccompanied_minors()["unaccompanied_minors"]
     if minors:
@@ -373,28 +418,7 @@ with t2:
     people = q("SELECT p.name, p.age, s.name AS schron, p.condition FROM people p "
                "LEFT JOIN shelters s ON s.id = p.shelter_id ORDER BY p.id DESC")
     st.dataframe(people, use_container_width=True)
-with t5:
-    st.caption("Poziom 1: standardowi mieszkańcy dostają szybki plan z góry (bez przepełnień). "
-               "Poziom 2: mieszkańcy z nietypowym opisem (choroby, sprzęt na prąd, klaustrofobia, wysokie piętro) "
-               "dostają indywidualny plan od lokalnego Agenta AI.")
-    res_rows = q("""SELECT r.code AS kod, r.name AS mieszkaniec, r.location AS miejsce, r.floor AS piętro,
-                           r.people AS osoby, r.needs AS potrzeby, r.details AS opis_dla_AI,
-                           g.decision AS plan_standardowy, s.name AS schron, g.walk_min AS minut,
-                           CASE WHEN r.ai_advice IS NOT NULL THEN '✅ plan AI'
-                                WHEN r.details IS NOT NULL AND TRIM(r.details) != '' THEN '⚠️ wymaga AI'
-                                ELSE '— standard' END AS status_AI
-                    FROM residents r LEFT JOIN groups g ON g.id = r.group_id
-                    LEFT JOIN shelters s ON s.id = g.shelter_id ORDER BY r.id""")
-    st.dataframe(res_rows, use_container_width=True)
-    with_ai = q("SELECT code, name, details, ai_advice FROM residents WHERE ai_advice IS NOT NULL ORDER BY id")
-    if with_ai:
-        with st.expander(f"Zapisane indywidualne plany AI ({len(with_ai)})"):
-            for r_row in with_ai:
-                adv = json.loads(r_row["ai_advice"])
-                st.markdown(f"**{r_row['code']} – {r_row['name']}** (`{adv.get('decision')}`): {adv.get('summary')}")
-                for st_txt in adv.get("steps") or []:
-                    st.write(f"- {st_txt}")
-with t3:
+with t_sim:
     sim = OUTPUTS / "simulation.json"
     if sim.exists():
         data = json.loads(sim.read_text(encoding="utf-8"))
@@ -410,11 +434,11 @@ with t3:
                                  b["wheelchair_groups_sent_where_they_cannot_enter"]]})
     else:
         st.info("Uruchom: python scripts/simulate.py")
-with t4:
+with t_bb:
     for e in reversed(tail(40)):
         st.text(f"{e['time'][11:]} {e['kind']:<13} {json.dumps({k: v for k, v in e.items() if k not in ('time', 'kind', 'session')}, ensure_ascii=False)[:220]}")
 
-# ── Inteligentne odświeżanie na żywo (przeładowuje TYLKO gdy zmieniła się baza) ──
+# ── Inteligentne odświeżanie na żywo (przeładowuje TYLKO po zmianie w bazie) ──
 st.session_state["_dash_fp"] = db_fingerprint()
 if live_sync:
     @st.fragment(run_every=3)

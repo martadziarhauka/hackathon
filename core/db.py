@@ -18,7 +18,7 @@ from typing import Iterator
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from core.config import CRITICAL_RADIUS_M, DATA, DB_PATH
+from core.config import CRITICAL_RADIUS_M, DATA, DB_PATH, DEFAULT_UNIT
 from core.geo import nearest_street, sector_of
 from core.geo import haversine_m
 
@@ -58,7 +58,10 @@ def db_fingerprint() -> str:
             "SELECT COUNT(*), SUM(CASE WHEN ai_advice IS NOT NULL THEN 1 ELSE 0 END), "
             "COALESCE(SUM(COALESCE(group_id, 0)), 0) FROM residents"
         ).fetchone()
-    return "|".join(str(x) for row in (a, h, g, s, b, r) for x in (tuple(row) if row else ()))
+        pr = conn.execute(
+            "SELECT COUNT(*), SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) FROM pending_reports"
+        ).fetchone()
+    return "|".join(str(x) for row in (a, h, g, s, b, r, pr) for x in (tuple(row) if row else ()))
 
 
 def _int(value, default=0):
@@ -219,12 +222,13 @@ def load_residents(conn: sqlite3.Connection) -> int:
                     continue
                 conn.execute(
                     """INSERT INTO residents (code, name, location, lat, lon, people, needs,
-                                              age_info, floor, has_elevator, details, router_id)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                              age_info, floor, has_elevator, details, unit, router_id)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     (row["code"].upper(), row["name"], place["matched"], place["lat"], place["lon"],
                      _int(row.get("people"), 1), row.get("needs") or None,
                      row.get("age_info") or None, _int(row.get("floor"), 0),
                      _int(row.get("has_elevator"), 0), row.get("details") or None,
+                     (row.get("unit") or DEFAULT_UNIT).strip() or DEFAULT_UNIT,
                      nearest_router(conn, place["lat"], place["lon"])),
                 )
                 count += 1
@@ -253,7 +257,11 @@ def init_db(reset: bool = True) -> dict:
 
 
 _MIGRATIONS = {  # kolumny dodane w nowszych wersjach – dopisywane do starej bazy
-    "groups": {"router_id": "TEXT", "synced": "INTEGER NOT NULL DEFAULT 1"},
+    "groups": {
+        "router_id": "TEXT",
+        "synced": "INTEGER NOT NULL DEFAULT 1",
+        "unit": "TEXT NOT NULL DEFAULT 'Kampus PW'",
+    },
     "residents": {
         "router_id": "TEXT",
         "age_info": "TEXT",
@@ -261,6 +269,7 @@ _MIGRATIONS = {  # kolumny dodane w nowszych wersjach – dopisywane do starej b
         "has_elevator": "INTEGER NOT NULL DEFAULT 0",
         "details": "TEXT",
         "ai_advice": "TEXT",
+        "unit": "TEXT NOT NULL DEFAULT 'Kampus PW'",
     },
 }
 _checked = False

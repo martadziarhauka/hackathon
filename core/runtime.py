@@ -5,16 +5,28 @@ Agent ACP podmienia funkcję zatwierdzania na session/request_permission (okno w
 W trybie terminalowym operator odpowiada t/n. W skryptach demo można włączyć
 automatyczne zatwierdzanie zmienną środowiskową KOORDYNATOR_AUTO_APPROVE=1.
 """
+import contextlib
 import os
 import sys
 import threading
-from typing import Callable
+from typing import Callable, Iterator
 
 _local = threading.local()
 
 
 def set_approver(fn: Callable[[str, str], bool] | None) -> None:
     _local.approver = fn
+
+
+@contextlib.contextmanager
+def scoped_approver(fn: Callable[[str, str], bool]) -> Iterator[None]:
+    """Bezpieczne wątkowo ustawienie funkcji zatwierdzania na czas jednej operacji (bez mutacji os.environ)."""
+    prev = getattr(_local, "approver", None)
+    _local.approver = fn
+    try:
+        yield
+    finally:
+        _local.approver = prev
 
 
 def request_approval(title: str, details: str) -> bool:

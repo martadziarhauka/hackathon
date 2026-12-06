@@ -6,8 +6,8 @@ Nazwy, argumenty i klucze wyników są stałe. Każdy wynik zawiera klucz "sourc
 same o nie proszą (core/runtime.request_approval → session/request_permission w ACP).
 """
 from tools.broadcast import broadcast_alert
-from tools.evacuation import (add_hazard, all_clear, evacuate_group, assign_evacuation, find_shelters, get_status,
-                              report_group, report_shelter_status, set_threat, what_to_take)
+from tools.evacuation import (add_hazard, all_clear, evacuate_group, find_shelters, get_status,
+                              report_shelter_status, set_threat, what_to_take)
 from tools.families import (check_family, find_person, link_family, register_person,
                             unaccompanied_minors)
 from tools.procedures import get_procedure
@@ -27,6 +27,10 @@ TOOLS = [
     # nietypowe przypadki mieszkańców (Poziom 2: indywidualna ocena AI na podstawie wolnego opisu)
     assess_personal_situation, list_complex_residents, get_resident_profile, save_resident_advice,
 ]
+
+# Bezpieczny, ograniczony zestaw narzędzi dostępny w publicznym Panelu Mieszkańca
+# (mieszkaniec NIE ma dostępu do set_threat, all_clear, add_hazard, broadcast_alert ani danych innych osób)
+USER_TOOL_NAMES = {"assess_personal_situation", "find_shelters", "get_procedure", "what_to_take"}
 
 # Krótkie opisy dla operatora w IDE (tytuł wywołania narzędzia)
 TITLES = {
