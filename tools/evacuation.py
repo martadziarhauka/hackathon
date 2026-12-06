@@ -2,12 +2,13 @@
 Narzędzia agenta: stan alarmu, strefy zagrożenia, schrony, grupy i ewakuacja.
 Każda funkcja zapisuje stan w bazie SQLite i zwraca słownik z kluczem "source".
 """
+import difflib
 import json
 import re
 
 from core.config import RELEASE_WAVE_MIN
 from core.db import ensure_db, get_conn
-from core.geo import geocode, haversine_m, sector_of
+from core.geo import geocode, haversine_m, normalize, sector_of
 from core.scenarios import (ALL_CLEAR_STEPS, HAZARDS, THREATS, WHAT_TO_TAKE, cite)
 from tools.planner import in_chemical_influence, plan_group, shelter_problems
 from tools.routing import get_router
@@ -35,17 +36,11 @@ def _shelters(conn) -> list[dict]:
     return out
 
 
-_synced = False
-
-
 def _sync_router(conn) -> None:
-    """Przenosi strefy zagrożenia i obciążenie odcinków z bazy do routera."""
-    global _synced
+    """Przenosi strefy zagrożenia i aktualne obciążenie odcinków z bazy do routera."""
     router = get_router()
     router.set_hazards(_hazards(conn))
-    if not _synced:
-        router.load = {(r["u"], r["v"]): r["people"] for r in conn.execute("SELECT * FROM edge_load")}
-        _synced = True
+    router.load = {(r["u"], r["v"]): r["people"] for r in conn.execute("SELECT * FROM edge_load")}
 
 
 def _save_load(conn, path: list[str], people: int) -> None:
@@ -55,17 +50,53 @@ def _save_load(conn, path: list[str], people: int) -> None:
                      (u, v, people))
 
 
+_SHELTER_PREFIX = re.compile(
+    r"^(stacja\s+metra|stacja|metro|m1|m2|schron|ukrycie|gara[żz]\s+podziemny|gara[żz]|parking\s+podziemny|parking)\s+",
+    re.I,
+)
+_SHELTER_ALIASES = {
+    "cnk": "centrum nauki kopernik",
+    "kopernik": "centrum nauki kopernik",
+    "pw": "politechnika",
+    "nowy swiat": "nowy swiat-uniwersytet",
+    "uniwersytet": "nowy swiat-uniwersytet",
+}
+
+
+def _clean_shelter_query(name: str) -> str:
+    s = (name or "").strip().strip(".,;:!?\"'„”")
+    for _ in range(2):
+        s = _SHELTER_PREFIX.sub("", s).strip()
+    norm = normalize(s)
+    return _SHELTER_ALIASES.get(norm, norm)
+
+
 def _find_shelter(conn, name: str) -> dict:
     rows = [dict(r) for r in conn.execute("SELECT * FROM shelters")]
+    q_raw = (name or "").strip().lower()
     for r in rows:
-        if r["name"].lower() == name.lower():
+        if r["name"].lower() == q_raw:
             return r
+    q = _clean_shelter_query(name)
+    by_norm = {normalize(r["name"]): r for r in rows}
+    if q in by_norm:
+        return by_norm[q]
+    # dopasowanie po nazwie schronu (np. „Nowy Świat” → „Nowy Świat-Uniwersytet”, „Metro Centrum” → „Centrum”)
+    if q:
+        substr = [r for k, r in by_norm.items() if q in k or k in q]
+        if substr:
+            # preferuj metro/schrony nad parkami oraz najkrótszą dopasowaną nazwę
+            substr.sort(key=lambda r: (r["type"] == "open_space", len(r["name"])))
+            return substr[0]
+        close = difflib.get_close_matches(q, list(by_norm), n=1, cutoff=0.72)
+        if close:
+            return by_norm[close[0]]
     hit = geocode(name)
     for r in rows:
         if r["name"] == hit["matched"]:
             return r
     near = min(rows, key=lambda r: haversine_m(r["lat"], r["lon"], hit["lat"], hit["lon"]))
-    if haversine_m(near["lat"], near["lon"], hit["lat"], hit["lon"]) < 150:
+    if haversine_m(near["lat"], near["lon"], hit["lat"], hit["lon"]) < 250:
         return near
     raise ValueError(f"Nie znaleziono schronu „{name}”.")
 
@@ -73,7 +104,8 @@ def _find_shelter(conn, name: str) -> dict:
 _NEEDS_STEP_FREE = re.compile(r"wózek|wozek|wózk|wozk|wheelchair|niepełnospraw|niepelnospraw|kul|chodzik|"
                               r"nie chodzi|leżąc|lezac|nosze", re.I)
 _NEEDS_SLOW = re.compile(r"senior|starsz|ranny|ranni|niewidom|kul|chodzik|ciąż|ciaz|dzieci|niemowl|"
-                         r"wózek|wozek|wózk|wozk|nie chodzi", re.I)
+                         r"wózek|wozek|wózk|wozk|nie chodzi|ledwo\s+chodz|ci[ęe][żz]ko\s+chodz|"
+                         r"powol|operacj|biodr|kolan|astm|tlen|\b(?:6[5-9]|[7-9]\d)\s*lat", re.I)
 
 
 # ── Narzędzia ─────────────────────────────────────────────────────────────
@@ -102,7 +134,9 @@ def set_threat(threat: str, power_outage: bool = False) -> dict:
     return {"phase": "alarm", "threat": threat, "label": t["label"],
             "router_quotas": quotas,
             "residents_auto_planned": {"count": residents["residents_planned"], "decisions": residents["decisions"],
-                                       "note": "Zarejestrowani mieszkańcy dostali osobiste instrukcje w telefonie."},
+                                       "complex_cases_for_ai": residents["complex_cases_for_ai"],
+                                       "note": "Zarejestrowani mieszkańcy dostali standardowe instrukcje; "
+                                               "przypadki z nietypowym opisem (complex_cases_for_ai) wymagają oceny AI."},
             "time_budget_min": t["time_budget_min"], "power_outage": power_outage,
             "note": "Limit czasu dojścia to parametr modelu (README).",
             "source": cite("psp_air", section="rozdz. 4") + cite("model")}
@@ -183,6 +217,9 @@ def report_shelter_status(shelter: str, status: str, note: str = "") -> dict:
     with get_conn() as conn:
         s = _find_shelter(conn, shelter)
         conn.execute("UPDATE shelters SET status = ?, note = ? WHERE id = ?", (status, note or None, s["id"]))
+        if status in ("closed", "full"):
+            # zamrożenie niewykorzystanych kwot dla zamkniętego/pełnego schronu
+            conn.execute("UPDATE quotas SET quota = used WHERE shelter_id = ?", (s["id"],))
         waiting = [r["id"] for r in conn.execute(
             "SELECT id FROM groups WHERE shelter_id = ? AND status = 'assigned' ORDER BY id DESC", (s["id"],))]
     changes = []
@@ -226,10 +263,12 @@ def report_group(location: str, people: int, needs: str = "") -> dict:
 
 
 def _release(conn, g: dict) -> None:
-    """Zwalnia miejsce w schronie i obciążenie trasy poprzedniego przydziału."""
+    """Zwalnia miejsce w schronie, kwotę routera i obciążenie trasy poprzedniego przydziału."""
     if g["shelter_id"] and g["status"] == "assigned":
+        from tools.network import release_quota
         conn.execute("UPDATE shelters SET occupancy = MAX(0, occupancy - ?) WHERE id = ?",
                      (g["people"], g["shelter_id"]))
+        release_quota(conn, g.get("router_id"), g["shelter_id"], g["people"])
         path = json.loads(g["route_nodes"] or "[]")
         get_router().remove_load(path, g["people"])
         _save_load(conn, path, -g["people"])
@@ -243,8 +282,8 @@ def _assign(conn, g: dict) -> dict:
     net_router = g.get("router_id")
     avail = available(conn, net_router)
     shelters = _shelters(conn)
-    for s_ in shelters:                       # ile miejsc może przydzielić TEN router (kwoty)
-        s_["occupancy"] = s_["capacity"] - avail.get(s_["id"], 0)
+    for s_ in shelters:                       # ile miejsc może przydzielić TEN router (bez nadpisywania occupancy)
+        s_["available"] = avail.get(s_["id"], 0)
     plan = plan_group(router, g, shelters, alert["threat"], _hazards(conn), bool(alert["power_outage"]))
     route, streets, split = [], [], None
     if plan.get("people") and plan["people"] < g["people"]:

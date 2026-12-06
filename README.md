@@ -42,10 +42,12 @@ streamlit run ui/dashboard.py
 ```
 Mapa schronów (kolor = zapełnienie), strefy zagrożenia, trasy grup, mapa cieplna tłoku, komunikat z piktogramami, rejestr rodzin, wyniki symulacji, czarna skrzynka.
 
-### Osobista instrukcja w telefonie („Moja instrukcja”)
-Mieszkańcy rejestrują się **przed kryzysem** (miejsce, liczba osób, potrzeby: wózek, senior, dzieci) – strona **„Rejestracja”** w panelu. Po ogłoszeniu alarmu (`set_threat`) agent **sam** wyznacza każdemu osobistą instrukcję, a mieszkaniec widzi ją w telefonie na stronie **„Moja instrukcja”** (kod z rejestracji, np. `PW01`). Gdy sytuacja się zmienia (pożar, skażenie, zamknięty schron), instrukcja aktualizuje się sama.
+### Osobista instrukcja w telefonie („Moja instrukcja”) i dwupoziomowe decyzje (plan z góry + AI)
+Mieszkańcy rejestrują się **przed kryzysem** (miejsce, piętro, winda, liczba osób, potrzeby: wózek, senior, dzieci oraz **wolny opis sytuacji zdrowotnej/życiowej**, np. *koncentrator tlenu na prąd, silna klaustrofobia w podziemiach, insulina w lodówce, pies przewodnik, 9. miesiąc ciąży*) – strona **„Rejestracja”**.
+- **Poziom 1 – algorytm deterministyczny (standardowe profile):** po ogłoszeniu alarmu (`set_threat`) system natychmiast wyznacza każdemu plan z góry i pilnuje pul miejsc (zero przepełnień, zero halucynacji).
+- **Poziom 2 – Lokalny Agent AI (nietypowe profile i konflikty):** dla osób z otwartym opisem chorób/sprzętu/ograniczeń (`list_complex_residents`, `get_resident_profile`) agent czyta profil + lokalne procedury (`data/procedures/szczegolne_potrzeby.md`), wykrywa sprzeczności (np. brak prądu vs koncentrator tlenu, klaustrofobia vs garaż podziemny, dym na klatce vs alarm) i zapisuje indywidualną instrukcję (`save_resident_advice`), która od razu pojawia się na telefonie w **„Mojej instrukcji”** (można ją wywołać zarówno z IDE/Air, jak i przyciskiem bezpośrednio na telefonie).
 
-Telefon łączy się z laptopem sztabu przez **lokalną sieć Wi-Fi bez internetu** – adres „Network URL” wypisuje `streamlit run ui/dashboard.py` (np. `http://192.168.1.20:8501/Moja_instrukcja?kod=PW01`). Demo: 10 przykładowych mieszkańców w `data/residents_demo.csv`.
+Telefon łączy się z lokalnym punktem (np. laptopem w akademiku/osiedlu) przez **lokalną sieć Wi-Fi bez internetu** – adres „Network URL” wypisuje `streamlit run ui/dashboard.py` (np. `http://192.168.1.20:8501/Moja_instrukcja?kod=SE01`). Demo: 10 przykładowych mieszkańców (5 standardowych + 5 nietypowych profili dla AI) w `data/residents_demo.csv`.
 
 ### Sieć kryzysowa: routery Wi-Fi i kwoty miejsc
 Telefony mieszkańców łączą się automatycznie z najbliższym routerem „sieci kryzysowej” (Wi-Fi bez internetu, zapisanej przy rejestracji) – po routerze agent wie, gdzie człowiek jest **teraz** (`data/routers.csv`).
@@ -94,11 +96,12 @@ operator (IDE / Air)  ──ACP stdio──►  agent/acp_server.py
 | `set_threat` | ogłasza alarm i rodzaj ataku z oficjalnego ostrzeżenia: rakieta balistyczna / manewrująca / drony; brak prądu; **automatycznie wyznacza instrukcje dla zarejestrowanych mieszkańców** |
 | `add_hazard` | strefa po uderzeniu: miejsce uderzenia, pożar, zawalony budynek, niewybuch, **skażenie chemiczne**; automatycznie przekierowuje grupy |
 | `report_shelter_status` | schron otwarty / zamknięty / pełny; przekierowuje grupy |
-| `report_group` | grupa ludzi (miejsce, liczba, potrzeby: wózek, seniorzy…) |
-| `assign_evacuation` | wybór schronu i trasy albo decyzja „zostań w budynku” / „uszczelnij pomieszczenie” |
+| `evacuate_group` | rejestruje grupę ludzi (miejsce, liczba, potrzeby), wybiera schron i trasę albo „zostań w budynku” / „uszczelnij pomieszczenie” i nadaje komunikat |
 | `broadcast_alert` | **samokontrola** → zatwierdzenie operatora → syrena + głos krok po kroku + piktogramy (PL/EN/UA) |
-| `find_shelters`, `get_status`, `what_to_take` | podgląd sytuacji |
+| `find_shelters`, `get_status`, `what_to_take`, `get_procedure` | podgląd sytuacji oraz odczyt konkretnych plików i sekcji procedur z `data/procedures/*.md` |
+| `set_router_online`, `router_status` | zarządzanie łącznością routerów sieci kryzysowej i kwotami miejsc |
 | `all_clear` | odwołanie alarmu: wychodzenie **falami**, trasy omijające strefy zagrożenia |
+| `list_complex_residents`, `get_resident_profile`, `save_resident_advice` | indywidualna analiza AI nietypowych profili mieszkańców (wolny opis chorób, sprzętu na prąd, klaustrofobii, piętra) i zapis spersonalizowanego planu na telefon |
 | `register_person`, `link_family`, `find_person`, `check_family`, `unaccompanied_minors` | łączenie rodzin |
 
 ### Jak agent wybiera schron (`tools/planner.py`)
@@ -138,9 +141,9 @@ operator (IDE / Air)  ──ACP stdio──►  agent/acp_server.py
 | Sygnały alarmowe (ogłoszenie i odwołanie alarmu) | MSWiA, „Alarmowanie i ostrzeganie”, pliki dźwiękowe – https://gov.pl/web/mswia/alarmowanie-i-ostrzeganie ; bez plików generowana jest syrena zastępcza | `audio/siren_alarm.wav`, `audio/siren_all_clear.wav` |
 | Scenariusz demo | syntetyczny, 16 zgłoszeń (duplikaty, plotki, szum, fałszywy alarm) | `data/scenarios/atak_demo.json` |
 
-### Źródła danych (Osoba 1)
-* **Disaster Response Messages (Kaggle):** https://www.kaggle.com/datasets/sidharth178/disaster-response-messages (`data/messages/`)
-* **Scenariusz demo – powódź (PL):** syntetyczny zbiór 18 zgłoszeń kryzysowych z duplikatami i szumem informacyjnym (`data/scenarios/powodz_demo.json`) – wersja z wcześniejszego wariantu projektu
+### Materiały pomocnicze i wcześniejsze warianty (nieużywane w bieżącym silniku ewakuacji)
+* **Disaster Response Messages (Kaggle):** https://www.kaggle.com/datasets/sidharth178/disaster-response-messages (`data/messages/`) – zbiór referencyjny do projektowania klasyfikacji chaotycznych zgłoszeń
+* **Scenariusz demo – powódź (PL):** syntetyczny zbiór 18 zgłoszeń kryzysowych (`data/scenarios/powodz_demo.json`) – wcześniejszy wariant scenariusza (aktualny scenariusz: `data/scenarios/atak_demo.json`)
 
 ### Format `data/shelters_psp.csv` (ręcznie z mapy PSP)
 ```

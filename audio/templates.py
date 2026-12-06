@@ -32,6 +32,11 @@ T = {
         "stay": "Zostań w budynku.",
         "step": "Krok {n}",
         "what": "dokumenty, leki, telefon",
+        "all_clear_header": "Alarm odwołany",
+        "inside_shelter": "Uwaga: jesteś w strefie zagrożenia ({kind} – {location}). Oddal się trasą poniżej.",
+        "inside_stay": "Uwaga: w pobliżu {kind} ({location}). Jeśli zagrożony jest Twój budynek – wyjdź i oddal się od niego, potem schroń się w innym budynku.",
+        "hazard_labels": {"strike": "miejsce uderzenia", "fire": "pożar",
+                          "collapse": "zawalony budynek", "uxo": "niewybuch"},
     },
     "en": {
         "alarm": "Air raid alert! Sector {sector}, {location}.",
@@ -47,6 +52,11 @@ T = {
         "stay": "Stay inside the building.",
         "step": "Step {n}",
         "what": "documents, medicines, phone",
+        "all_clear_header": "All-clear – alert cancelled",
+        "inside_shelter": "Warning: you are inside a hazard zone ({kind} – {location}). Leave via the route below.",
+        "inside_stay": "Warning: {kind} nearby ({location}). If your building is at risk, leave it immediately and shelter in another building.",
+        "hazard_labels": {"strike": "impact site", "fire": "fire",
+                          "collapse": "collapsed building", "uxo": "unexploded ordnance"},
     },
     "uk": {
         "alarm": "Повітряна тривога! Сектор {sector}, {location}.",
@@ -62,6 +72,11 @@ T = {
         "stay": "Залишайтеся в будівлі.",
         "step": "Крок {n}",
         "what": "документи, ліки, телефон",
+        "all_clear_header": "Відбій повітряної тривоги",
+        "inside_shelter": "Увага: ви в зоні небезпеки ({kind} – {location}). Відійдіть за маршрутом нижче.",
+        "inside_stay": "Увага: поблизу {kind} ({location}). Якщо ваша будівля під загрозою – вийдіть і перейдіть до іншої будівлі.",
+        "hazard_labels": {"strike": "місце удару", "fire": "пожежа",
+                          "collapse": "зруйнована будівля", "uxo": "нерозірваний боєприпас"},
     },
 }
 
@@ -93,6 +108,18 @@ TRANSLATIONS = {
         "en": "If you can, move to a higher floor.",
         "uk": "Якщо можете, перейдіть на вищий поверх."},
     "Czekaj na komunikaty służb.": {"en": "Wait for official announcements.", "uk": "Чекайте повідомлень служб."},
+    "Wychodź dopiero, gdy twój sektor zostanie wywołany.": {
+        "en": "Leave only when your sector is called.",
+        "uk": "Виходьте лише тоді, коли оголосять ваш сектор."},
+    "Uważaj na uszkodzone budynki, pożary i zerwane linie energetyczne.": {
+        "en": "Watch out for damaged buildings, fires and downed power lines.",
+        "uk": "Остерігайтеся пошкоджених будівель, пожеж та обірваних ліній електропередач."},
+    "Nie dotykaj podejrzanych przedmiotów – odsuń się i zgłoś je.": {
+        "en": "Do not touch suspicious objects – step back and report them.",
+        "uk": "Не торкайтеся підозрілих предметів – відійдіть і повідомте про них."},
+    "Nadal słuchaj poleceń służb.": {
+        "en": "Continue following instructions from emergency services.",
+        "uk": "Продовжуйте виконувати вказівки служб."},
 }
 
 
@@ -126,18 +153,15 @@ def build_message(group: dict, shelter: dict | None, hazards: list[dict], lang: 
         steps = [{"icon": s["icon"], "text": tr(s["text"], lang)} for s in base["steps"]]
         kind = "chemical" if decision == "stay_sealed" else "stay"
 
-    # grupa stoi w strefie pożaru / uderzenia / zawalenia → najpierw ostrzeżenie
+    # grupa stoi w strefie pożaru / uderzenia / zawalenia → najpierw ostrzeżenie (we wszystkich językach)
     from core.geo import haversine_m
-    labels = {"strike": "miejsce uderzenia", "fire": "pożar", "collapse": "zawalony budynek", "uxo": "niewybuch"}
+    labels = t["hazard_labels"]
     inside = [h for h in hazards if h["type"] in labels
               and haversine_m(group["lat"], group["lon"], h["lat"], h["lon"]) <= h["radius_m"]]
-    if inside and lang == "pl":
+    if inside:
         h = inside[0]
-        if decision == "shelter":
-            warn = f"Uwaga: jesteś w strefie zagrożenia ({labels[h['type']]} – {h['location']}). Oddal się trasą poniżej."
-        else:
-            warn = (f"Uwaga: w pobliżu {labels[h['type']]} ({h['location']}). Jeśli zagrożony jest Twój budynek – "
-                    "wyjdź i oddal się od niego, potem schroń się w innym budynku.")
+        key = "inside_shelter" if decision == "shelter" else "inside_stay"
+        warn = t[key].format(kind=labels[h["type"]], location=h["location"])
         steps.insert(0, {"icon": "warning", "text": warn})
 
     who = t["who_step_free"] if group.get("step_free") else t["who_all"]

@@ -1,11 +1,11 @@
-code,name,location,people,needs
-PW01,Marta (akademik),Nowowiejska,1,
-PW02,Jan Kowalski,Plac Politechniki,2,
-WZ01,Ewa Wiśniewska,Tamka,1,wózek
-SE01,Halina Zielińska,Leszczyńska,1,senior
-RD01,Rodzina Nowaków,Solec,4,dzieci
-KS01,Piotr Lewandowski,Koszykowa,1,
-NS01,Ola Wójcik,Nowy Świat,1,
-KR01,Tomasz Kamiński,Karowa,3,dzieci
-WI01,Zofia Dąbrowska,Wioślarska,1,senior
-KP01,Michał Szymański,Książęca,1,
+code,name,location,people,needs,age_info,floor,has_elevator,details
+PW01,Marta (akademik),Nowowiejska,1,,21 lat,2,1,
+PW02,Jan Kowalski,Plac Politechniki,2,,34 i 32 lata,1,0,
+WZ01,Ewa Wiśniewska,Tamka,1,wózek,42 lata,3,1,"wózek elektryczny; przy braku prądu nie zjadę z 3. piętra bez pomocy"
+SE01,Halina Zielińska,Leszczyńska,1,senior,74 lata,3,0,"koncentrator tlenu na prąd (zapasowa butla tylko na 30 min), po operacji biodra – powolne schodzenie po schodach"
+RD01,Rodzina Nowaków,Solec,4,dzieci,"rodzice 36 l., dzieci 2 i 7 l.",2,0,"silna klaustrofobia i ataki paniki w ciasnych podziemiach; 2-letnie dziecko ma astmę (inhalator)"
+KS01,Piotr Lewandowski,Koszykowa,1,,51 lat,1,0,"osoba niewidoma z psem przewodnikiem; cukrzyca typu 1 – insulina przechowywana w lodówce"
+NS01,Ola Wójcik,Nowy Świat,1,,29 lat,4,0,"9. miesiąc ciąży – nie mogę szybko biec ani schodzić po stromych schodach"
+KR01,Tomasz Kamiński,Karowa,3,dzieci,"38 l. + dzieci 6 i 9 l.",1,0,
+WI01,Zofia Dąbrowska,Wioślarska,1,senior,68 lat,0,0,
+KP01,Michał Szymański,Książęca,1,,26 lat,2,0,

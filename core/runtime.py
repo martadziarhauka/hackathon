@@ -7,19 +7,20 @@ automatyczne zatwierdzanie zmienną środowiskową KOORDYNATOR_AUTO_APPROVE=1.
 """
 import os
 import sys
+import threading
 from typing import Callable
 
-_approver: Callable[[str, str], bool] | None = None
+_local = threading.local()
 
 
 def set_approver(fn: Callable[[str, str], bool] | None) -> None:
-    global _approver
-    _approver = fn
+    _local.approver = fn
 
 
 def request_approval(title: str, details: str) -> bool:
-    if _approver is not None:
-        return bool(_approver(title, details))
+    approver = getattr(_local, "approver", None)
+    if approver is not None:
+        return bool(approver(title, details))
     if os.environ.get("KOORDYNATOR_AUTO_APPROVE") == "1":
         return True
     if sys.stdin.isatty():

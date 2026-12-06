@@ -21,7 +21,8 @@ from core import runtime
 PROTOCOL_VERSION = 1
 PERMISSION_TIMEOUT_S = 300
 KIND = {"get_status": "read", "find_shelters": "search", "find_person": "search", "check_family": "read",
-        "unaccompanied_minors": "read", "what_to_take": "read"}
+        "unaccompanied_minors": "read", "what_to_take": "read", "get_procedure": "search", "router_status": "read",
+        "assess_personal_situation": "read", "list_complex_residents": "read", "get_resident_profile": "read"}
 
 
 def log(*args):
@@ -33,6 +34,7 @@ class AcpServer:
         self.inp = inp or sys.stdin
         self.out = out or sys.stdout
         self._write_lock = threading.Lock()
+        self._pending_lock = threading.Lock()
         self._pending: dict[int, dict] = {}         # odpowiedzi na nasze żądania (np. zgody)
         self._next_id = 1000
         self.sessions: dict[str, Agent] = {}
@@ -54,16 +56,17 @@ class AcpServer:
     def update(self, session_id: str, update: dict) -> None:
         self.notify("session/update", {"sessionId": session_id, "update": update})
 
-    def request(self, method: str, params: dict, timeout: float) -> dict | None:
+    def request(self, method: str, params: dict, timeout: float, session_id: str | None = None) -> dict | None:
         """Żądanie agent → klient; czeka na odpowiedź (czytaną przez główny wątek)."""
-        with self._write_lock:
+        with self._pending_lock:
             self._next_id += 1
             req_id = self._next_id
-        slot = {"event": threading.Event(), "response": None}
-        self._pending[req_id] = slot
+            slot = {"event": threading.Event(), "response": None, "session_id": session_id}
+            self._pending[req_id] = slot
         self.send({"id": req_id, "method": method, "params": params})
         slot["event"].wait(timeout)
-        self._pending.pop(req_id, None)
+        with self._pending_lock:
+            self._pending.pop(req_id, None)
         return slot["response"]
 
     # ── zgoda operatora ───────────────────────────────────────────────────
@@ -79,16 +82,20 @@ class AcpServer:
             "options": [
                 {"optionId": "approve", "name": "Zatwierdź i nadaj", "kind": "allow_once"},
                 {"optionId": "reject", "name": "Odrzuć", "kind": "reject_once"},
-            ]}, PERMISSION_TIMEOUT_S)
+            ]}, PERMISSION_TIMEOUT_S, session_id=session_id)
         outcome = ((resp or {}).get("result") or {}).get("outcome") or {}
         approved = outcome.get("outcome") == "selected" and outcome.get("optionId") == "approve"
+        if approved:
+            self.update(session_id, {"sessionUpdate": "tool_call_update", "toolCallId": call_id,
+                                     "status": "in_progress"})
         blackbox.log("approval", session_id, title=title_, approved=approved, details=details)
         return approved
 
     # ── obsługa wiadomości ────────────────────────────────────────────────
     def handle(self, msg: dict) -> None:
         if "method" not in msg:                      # odpowiedź klienta na nasze żądanie
-            slot = self._pending.get(msg.get("id"))
+            with self._pending_lock:
+                slot = self._pending.get(msg.get("id"))
             if slot:
                 slot["response"] = msg
                 slot["event"].set()
@@ -114,9 +121,15 @@ class AcpServer:
             elif method == "session/prompt":
                 threading.Thread(target=self._prompt, args=(req_id, params), daemon=True).start()
             elif method == "session/cancel":
-                agent = self.sessions.get(params.get("sessionId"))
+                sid = params.get("sessionId")
+                agent = self.sessions.get(sid)
                 if agent:
                     agent.cancelled = True
+                # wybudź ewentualne oczekujące session/request_permission tej sesji
+                with self._pending_lock:
+                    waiting = [s for s in self._pending.values() if s.get("session_id") == sid]
+                for slot in waiting:
+                    slot["event"].set()
             elif method == "session/set_mode":
                 self.respond(req_id, {})
             elif req_id is not None:

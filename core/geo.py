@@ -39,9 +39,12 @@ def _fold(text: str) -> str:
     return "".join(c for c in text if not unicodedata.combining(c)).lower()
 
 
-def normalize(name: str) -> str:
+def normalize(name: str, split_conj: bool = False) -> str:
     name = name.strip().strip(".,;:!?\"'„”")
-    name = re.split(r"\s+(i|oraz|/)\s+", name)[0]          # „róg Tamki i Solca” → „róg Tamki”
+    if split_conj or re.match(r"^(r[oó]g|skrzy[żz]owanie)\s+", name, re.I):
+        name = re.split(r"\s+(i|oraz|przy|koło|kolo|/)\s+", name, flags=re.I)[0]
+    else:
+        name = re.split(r"\s*(/|oraz)\s*", name, flags=re.I)[0]
     for _ in range(3):
         name = _PREFIX.sub("", name)
     name = re.sub(r"\s+\d+[a-zA-Z]?(/\d+)?\b.*$", "", name)  # numery domów
@@ -114,31 +117,44 @@ def geocode(text: str) -> dict:
         return {"query": text, "matched": p["name"], "lat": p["lat"], "lon": p["lon"],
                 "kind": p["kind"], "exact": exact}
 
-    if q in by_norm:
-        return result(by_norm[q], True)
-    # całe słowo zawarte w nazwie („Politechniki” → „Plac Politechniki”)
-    contains = [n for n in by_norm if q and (q in n.split() or n.endswith(" " + q) or n.startswith(q + " "))]
-    if contains:
-        return result(by_norm[min(contains, key=len)], False)
-    close = difflib.get_close_matches(q, list(by_norm), n=1, cutoff=0.75)
-    if close:
-        return result(by_norm[close[0]], False)
-    # odmiana przez przypadki: „Tamce” ~ „Tamka”, „Solca” ~ „Solec”, „Nowym Świecie” ~ „Nowy Świat”
-    def word_ok(qw: str, cw: str) -> bool:
-        stem = qw[:max(3, len(qw) - 2)]
-        max_diff = 1 if len(stem) == 3 else 3
-        return cw.startswith(stem) and abs(len(cw) - len(qw)) <= max_diff
-
-    q_words = q.split()
-    stems = [n for n in by_norm
-             if len(n.split()) >= len(q_words)
-             and all(any(word_ok(qw, cw) for cw in n.split()) for qw in q_words)]
-    if stems:
-        return result(by_norm[min(stems, key=len)], False)
-    if len(q_words) > 1:
-        close = difflib.get_close_matches(q, [n for n in by_norm if len(n.split()) == len(q_words)], n=1, cutoff=0.6)
+    def _lookup(q: str) -> dict | None:
+        if not q:
+            return None
+        if q in by_norm:
+            return result(by_norm[q], True)
+        # całe słowo zawarte w nazwie („Politechniki” → „Plac Politechniki”)
+        contains = [n for n in by_norm if q in n.split() or n.endswith(" " + q) or n.startswith(q + " ")]
+        if contains:
+            return result(by_norm[min(contains, key=len)], False)
+        close = difflib.get_close_matches(q, list(by_norm), n=1, cutoff=0.75)
         if close:
             return result(by_norm[close[0]], False)
+        # odmiana przez przypadki: „Tamce” ~ „Tamka”, „Solca” ~ „Solec”, „Nowym Świecie” ~ „Nowy Świat”
+        def word_ok(qw: str, cw: str) -> bool:
+            stem = qw[:max(3, len(qw) - 2)]
+            max_diff = 1 if len(stem) == 3 else 3
+            return cw.startswith(stem) and abs(len(cw) - len(qw)) <= max_diff
+
+        q_words = q.split()
+        stems = [n for n in by_norm
+                 if len(n.split()) >= len(q_words)
+                 and all(any(word_ok(qw, cw) for cw in n.split()) for qw in q_words)]
+        if stems:
+            return result(by_norm[min(stems, key=len)], False)
+        if len(q_words) > 1:
+            close = difflib.get_close_matches(q, [n for n in by_norm if len(n.split()) == len(q_words)], n=1, cutoff=0.6)
+            if close:
+                return result(by_norm[close[0]], False)
+        return None
+
+    hit = _lookup(q)
+    if hit:
+        return hit
+    q_split = normalize(text, split_conj=True)
+    if q_split != q:
+        hit = _lookup(q_split)
+        if hit:
+            return hit
     hints = difflib.get_close_matches(q, list(by_norm), n=5, cutoff=0.4)
     raise ValueError(f"Nie znaleziono miejsca „{text}”. Podobne: "
                      + ", ".join(by_norm[h]["name"] for h in hints) if hints else

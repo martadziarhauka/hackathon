@@ -119,6 +119,18 @@ def consume(conn, router_id: str | None, shelter_id: int, people: int) -> dict:
     return detail
 
 
+def release_quota(conn, router_id: str | None, shelter_id: int, people: int) -> None:
+    """Zwraca zużycie własnej kwoty routera przy przeliczeniu / zwolnieniu grupy."""
+    if not router_id or people <= 0:
+        return
+    q = conn.execute("SELECT used FROM quotas WHERE router_id = ? AND shelter_id = ?",
+                     (router_id, shelter_id)).fetchone()
+    if q and q["used"] > 0:
+        refund = min(people, q["used"])
+        conn.execute("UPDATE quotas SET used = used - ? WHERE router_id = ? AND shelter_id = ?",
+                     (refund, router_id, shelter_id))
+
+
 # ── Narzędzia agenta ──────────────────────────────────────────────────────
 def set_router_online(router: str, online: bool) -> dict:
     """Zmienia stan łączności routera sieci kryzysowej ze sztabem (np. zgłoszenie „brak łączności z routerem Tamka”).

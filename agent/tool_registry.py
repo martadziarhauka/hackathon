@@ -11,7 +11,7 @@ from tools.contracts import TITLES, TOOLS
 
 # narzędzia, które zmieniają stan bazy → po nich automatyczna kopia zapasowa
 MUTATING = {"set_threat", "add_hazard", "report_shelter_status", "evacuate_group", "broadcast_alert",
-            "all_clear", "set_router_online", "register_person", "link_family"}
+            "all_clear", "set_router_online", "register_person", "link_family", "save_resident_advice"}
 
 _PY_TO_JSON = {str: "string", int: "integer", float: "number", bool: "boolean"}
 
@@ -61,7 +61,10 @@ def call_tool(name: str, args: dict) -> dict:
     for k, v in (args or {}).items():
         if k not in sig.parameters:
             continue
-        ann = sig.parameters[k].annotation
+        param = sig.parameters[k]
+        if v is None and param.default is not inspect.Parameter.empty:
+            continue
+        ann = param.annotation
         try:
             if ann is int:
                 v = int(float(v))

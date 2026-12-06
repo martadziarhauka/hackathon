@@ -115,17 +115,22 @@ CREATE TABLE IF NOT EXISTS broadcasts (
 
 -- Mieszkańcy zarejestrowani wcześniej (przed kryzysem) – dostają osobistą instrukcję w telefonie
 CREATE TABLE IF NOT EXISTS residents (
-    id          INTEGER PRIMARY KEY,
-    code        TEXT NOT NULL UNIQUE,       -- krótki kod do otwarcia „Mojej instrukcji”
-    name        TEXT NOT NULL,
-    location    TEXT NOT NULL,              -- gdzie zwykle przebywa (dom, akademik, uczelnia)
-    lat         REAL NOT NULL,
-    lon         REAL NOT NULL,
-    people      INTEGER NOT NULL DEFAULT 1, -- ile osób w gospodarstwie / pod opieką
-    needs       TEXT,                       -- np. „wózek”, „senior”, „dzieci”
-    group_id    INTEGER REFERENCES groups(id),
-    router_id   TEXT,                       -- sieć „kryzysowa”, z którą telefon łączy się automatycznie
-    created_at  TEXT NOT NULL DEFAULT (datetime('now','localtime'))
+    id           INTEGER PRIMARY KEY,
+    code         TEXT NOT NULL UNIQUE,       -- krótki kod do otwarcia „Mojej instrukcji”
+    name         TEXT NOT NULL,
+    location     TEXT NOT NULL,              -- gdzie zwykle przebywa (dom, akademik, uczelnia)
+    lat          REAL NOT NULL,
+    lon          REAL NOT NULL,
+    people       INTEGER NOT NULL DEFAULT 1, -- ile osób w gospodarstwie / pod opieką
+    needs        TEXT,                       -- standardowe: „wózek”, „senior”, „dzieci”
+    age_info     TEXT,                       -- np. „74 lata” albo „rodzice + dzieci 2 i 6 l.”
+    floor        INTEGER NOT NULL DEFAULT 0, -- piętro (0 = parter)
+    has_elevator INTEGER NOT NULL DEFAULT 0, -- 1 = w budynku jest winda
+    details      TEXT,                       -- wolny opis (choroby, leki, sprzęt na prąd, klaustrofobia...) → AI
+    ai_advice    TEXT,                       -- JSON ze spersonalizowanym planem od lokalnego agenta AI
+    group_id     INTEGER REFERENCES groups(id),
+    router_id    TEXT,                       -- sieć „kryzysowa”, z którą telefon łączy się automatycznie
+    created_at   TEXT NOT NULL DEFAULT (datetime('now','localtime'))
 );
 
 -- Routery Wi-Fi (sieć kryzysowa bez internetu) w znanych miejscach

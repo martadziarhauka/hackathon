@@ -12,6 +12,7 @@ Automatyczne kopie zapasowe bazy (rozszerzenie z zadania).
     python main.py --restore            # przywróć najnowszą kopię
     python main.py --restore <plik>     # przywróć wskazaną kopię
 """
+import contextlib
 import shutil
 import sqlite3
 import threading
@@ -30,7 +31,7 @@ ALWAYS = {"start", "set_threat", "all_clear", "restore", "before_init"}
 
 def _ok(path: Path) -> bool:
     try:
-        with sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5) as c:
+        with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)) as c:
             return c.execute("PRAGMA quick_check").fetchone()[0] == "ok"
     except sqlite3.Error:
         return False
@@ -64,12 +65,10 @@ def backup(reason: str = "manual") -> str | None:
         safe = "".join(ch if ch.isalnum() else "_" for ch in reason)[:30]
         target = BACKUP_DIR / f"koordynator_{stamp}_{safe}.db"
         try:
-            src = sqlite3.connect(DB_PATH, timeout=10)
-            dst = sqlite3.connect(target)
-            with dst:
-                src.backup(dst)
-            src.close()
-            dst.close()
+            with contextlib.closing(sqlite3.connect(DB_PATH, timeout=10)) as src, \
+                    contextlib.closing(sqlite3.connect(target)) as dst:
+                with dst:
+                    src.backup(dst)
         except sqlite3.Error:
             target.unlink(missing_ok=True)
             return None

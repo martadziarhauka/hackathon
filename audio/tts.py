@@ -15,6 +15,7 @@ import os
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 import threading
 import wave
@@ -39,6 +40,7 @@ def _player() -> list[str] | None:
 
 
 _procs: list[subprocess.Popen] = []
+_stop_event = threading.Event()
 
 
 def _run(cmd: list[str], stdin: bytes | None = None, max_seconds: float = 120) -> None:
@@ -63,10 +65,17 @@ def _run(cmd: list[str], stdin: bytes | None = None, max_seconds: float = 120) -
 
 def stop_audio() -> None:
     """Natychmiast zatrzymuje syrenę i komunikat głosowy."""
+    _stop_event.set()
     for p in list(_procs):
         try:
             p.kill()
         except OSError:
+            pass
+    if sys.platform == "win32":
+        try:
+            import winsound
+            winsound.PlaySound(None, winsound.SND_PURGE)
+        except Exception:  # noqa: BLE001
             pass
 
 
@@ -104,11 +113,23 @@ def _play_file(path: Path, max_seconds: float = 120) -> None:
     player = _player()
     if player:
         _run(player + [str(path)], max_seconds=max_seconds)
+        return
+    if sys.platform == "win32" and path.suffix.lower() == ".wav":
+        try:
+            import winsound
+            _stop_event.clear()
+            with wave.open(str(path), "rb") as w:
+                dur = w.getnframes() / max(1, w.getframerate())
+            winsound.PlaySound(str(path), winsound.SND_FILENAME | winsound.SND_ASYNC)
+            _stop_event.wait(min(dur, max_seconds))
+            winsound.PlaySound(None, winsound.SND_PURGE)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 # ── Mowa ──────────────────────────────────────────────────────────────────
 def _piper_voice(lang: str) -> Path | None:
-    prefix = {"pl": "pl_PL", "en": "en_", "uk": "uk_UA"}[lang]
+    prefix = {"pl": "pl_PL", "en": "en_", "uk": "uk_UA"}.get(lang, "pl_PL")
     if not VOICES.exists():
         return None
     models = sorted(VOICES.glob(f"{prefix}*.onnx"))
@@ -119,11 +140,14 @@ def _speak_now(text: str, lang: str) -> None:
     voice = _piper_voice(lang)
     if voice and shutil.which("piper"):
         with tempfile.NamedTemporaryFile(suffix=".wav", delete=False) as f:
-            out = f.name
-        _run(["piper", "--model", str(voice), "--output_file", out], stdin=text.encode("utf-8"))
-        if Path(out).exists() and Path(out).stat().st_size > 0:
-            _play_file(Path(out))
-            return
+            out = Path(f.name)
+        try:
+            _run(["piper", "--model", str(voice), "--output_file", str(out)], stdin=text.encode("utf-8"))
+            if out.exists() and out.stat().st_size > 0:
+                _play_file(out)
+                return
+        finally:
+            out.unlink(missing_ok=True)
     if shutil.which("say"):
         _run(["say", "-v", SAY_VOICES.get(lang, "Zosia"), text])
 

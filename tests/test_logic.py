@@ -135,6 +135,126 @@ def test_corrupted_db_is_restored_from_backup():
         assert conn.execute("SELECT COUNT(*) FROM shelters").fetchone()[0] > 0
 
 
+# ── 9. Wyszukiwanie schronów po naturalnych nazwach i aliasach ──
+def test_find_shelter_natural_names():
+    _fresh()
+    with get_conn() as conn:
+        assert ev._find_shelter(conn, "Stacja metra Politechnika")["name"] == "Politechnika"
+        assert ev._find_shelter(conn, "Metro Centrum")["name"] == "Centrum"
+        assert ev._find_shelter(conn, "CNK")["name"] == "Centrum Nauki Kopernik"
+        assert ev._find_shelter(conn, "Nowy Świat")["name"] == "Nowy Świat-Uniwersytet"
+    from core.geo import geocode
+    assert geocode("Pałac Kultury i Nauki")["matched"] == "Pałac Kultury i Nauki"
+
+
+# ── 10. Odczyt lokalnych procedur (data/procedures/*.md) z cytowaniem pliku i sekcji ──
+def test_get_procedure_returns_file_and_section():
+    from tools.procedures import get_procedure
+    res = get_procedure("skażenie chemiczne podziemia")
+    assert res["found"] and res["matches"], res
+    assert any("skazenie_chemiczne.md" in m["file"] for m in res["matches"]), res
+    assert any("§" in s for s in res["source"]), res
+    catalog = get_procedure("")
+    assert catalog["found"] and len(catalog["procedures"]) >= 4, catalog
+
+
+# ── 11. Zwrot kwoty przy przeliczeniu oraz brak fałszywego occupancy_after dla routera offline ──
+def test_quota_refund_and_real_occupancy_after():
+    from tools.network import set_router_online
+    from tools.residents import connect_resident
+    _fresh()
+    with get_conn() as conn:
+        used_before = conn.execute("SELECT COALESCE(SUM(used), 0) FROM quotas").fetchone()[0]
+    assert used_before > 0
+    # mieszkaniec PW01 przechodzi na inny router → stara kwota wraca, niezmiennik nadal zachowany
+    connect_resident("PW01", "TAMKA")
+    set_router_online("TAMKA", False)
+    with get_conn() as conn:
+        bad = conn.execute("""
+            SELECT s.name, s.occupancy, s.capacity, COALESCE(SUM(q.quota - q.used), 0) AS free_quota
+            FROM shelters s LEFT JOIN quotas q ON q.shelter_id = s.id
+            GROUP BY s.id HAVING s.occupancy + free_quota > s.capacity""").fetchall()
+    assert not bad, [dict(r) for r in bad]
+
+
+# ── 12. Tłumaczenia EN/UK dla ostrzeżenia w strefie i all_clear + None w tool_registry ──
+def test_translations_and_tool_registry_none():
+    from agent.tool_registry import call_tool
+    from audio.templates import build_message
+    from tools.residents import personal_instruction
+    _fresh()
+    res = call_tool("find_shelters", {"location": "Plac Politechniki", "limit": None})
+    assert "error" not in res and len(res["shelters"]) == 5, res
+    g = {"decision": "stay_in_place", "lat": 52.22, "lon": 21.01, "sector": "Kampus PW",
+         "location": "Plac Politechniki", "step_free": 0}
+    hz = [{"type": "fire", "location": "Plac Politechniki", "lat": 52.22, "lon": 21.01, "radius_m": 150}]
+    msg_en = build_message(g, None, hz, "en")
+    msg_uk = build_message(g, None, hz, "uk")
+    assert msg_en["steps"][0]["icon"] == "warning" and "Warning:" in msg_en["steps"][0]["text"], msg_en
+    assert msg_uk["steps"][0]["icon"] == "warning" and "Увага:" in msg_uk["steps"][0]["text"], msg_uk
+    ev.all_clear()
+    pi_en = personal_instruction("PW01", "en")
+    assert pi_en["kind"] == "all_clear" and "All-clear" in pi_en["header"], pi_en
+    assert all("Wychodź" not in st["text"] for st in pi_en["steps"]), pi_en
+
+
+# ── 13. Dwupoziomowy system dla mieszkańców: profil z wolnym opisem + baza procedur + plan AI ──
+def test_complex_resident_profile_and_ai_advice():
+    from tools.procedures import get_procedure
+    from tools.residents import (get_resident_profile, list_complex_residents, personal_instruction,
+                                 register_resident, save_resident_advice)
+    _fresh(threat="ballistic", power_outage=True)
+    # 1) demo zawiera nietypowe profile (np. SE01 koncentrator tlenu, RD01 klaustrofobia, KS01 insulina/pies)
+    listed = list_complex_residents()
+    codes = {r["code"] for r in listed["complex_residents"]}
+    assert {"SE01", "RD01", "WZ01", "KS01", "NS01"} <= codes, codes
+    # 2) rejestracja nowego mieszkańca z wolnym opisem
+    reg = register_resident("Marek Test", "Koszykowa", needs="senior", people=1,
+                            age_info="76 lat", floor=3, has_elevator=False,
+                            details="koncentrator tlenu na prąd, silna klaustrofobia")
+    assert reg["needs_ai_review"] is True, reg
+    # 3) profil zawiera piętro, szacowany czas schodzenia, blackout i pobliskie schrony
+    prof = get_resident_profile("SE01")
+    assert prof["floor"] == 3 and prof["estimated_stairs_descent_min"] > 0, prof
+    assert prof["alert"]["power_outage"] is True and prof["nearby_shelters"], prof
+    # 4) baza procedur znajduje sekcję o koncentratorze tlenu / klaustrofobii
+    proc = get_procedure("koncentrator tlenu brak prądu")
+    assert proc["found"] and any("szczegolne_potrzeby.md" in m["file"] for m in proc["matches"]), proc
+    # 5) zapis indywidualnej decyzji AI i jej widoczność w „Mojej instrukcji”
+    saved = save_resident_advice(
+        "SE01", "priority_assistance",
+        "Brak prądu odcina koncentrator tlenu, a zejście z 3. piętra przekracza limit 4 min.",
+        "Przełącz na zapasową butlę tlenową|Zostań w korytarzu za dwiema ścianami|Zgłoś pilną potrzebę agregatu",
+        warnings="Zapas butli tylko na 30 min|Nie używaj windy",
+        sources="data/procedures/szczegolne_potrzeby.md § Sprzęt medyczny zależny od prądu",
+    )
+    assert saved["saved"] is True and saved["steps_count"] == 3, saved
+    pi = personal_instruction("SE01")
+    assert pi["ai_advice"] is not None and pi["ai_advice"]["decision"] == "priority_assistance", pi
+    assert len(pi["ai_advice"]["steps"]) == 3 and len(pi["ai_advice"]["warnings"]) == 2, pi
+
+
+# ── 14. Ocena indywidualnej sytuacji obywatela z czatu (Hoża, 69 lat, rakiety balistyczne itp.) ──
+def test_assess_personal_situation_and_threat_matrix():
+    from tools.residents import assess_personal_situation
+    _fresh()
+    # 69-latek ledwo chodzący na Hożej przy rakiecie balistycznej (4 min) → rozpoznaje powolne tempo i liczy realny czas
+    r1 = assess_personal_situation("Hoża", "rakiety balistyczne", "mam 69 lat, ledwo chodzę", floor=2)
+    assert r1["location"] == "Hoża" and r1["threat"] == "ballistic", r1
+    assert r1["reduced_mobility"] is True and r1["estimated_stairs_descent_min"] > 0, r1
+    assert r1["recommended_decision"] == "stay_in_place", r1
+    assert r1["procedures"] and r1["source"], r1
+    # skażenie chemiczne → stay_sealed (zakaz podziemi)
+    r2 = assess_personal_situation("Solec", "skażenie chemiczne", "czuć ostry gaz")
+    assert r2["recommended_decision"] == "stay_sealed" and r2["source"], r2
+    # pożar z dymem na klatce → stay_sealed (mokre ręczniki, nie wychodzić na klatkę)
+    r3 = assess_personal_situation("Tamka", "pożar", "dym na klatce schodowej, brak taśmy klejącej")
+    assert r3["recommended_decision"] == "stay_sealed", r3
+    # powódź → move_upstairs (zakaz piwnic)
+    r4 = assess_personal_situation("Wioślarska", "powódź", "woda zalewa parter")
+    assert r4["recommended_decision"] == "move_upstairs", r4
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in list(globals().items()) if n.startswith("test_") and callable(f)]
     failed = 0

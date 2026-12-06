@@ -8,11 +8,13 @@ W kodzie:
     with get_conn() as conn:
         rows = conn.execute("SELECT * FROM shelters").fetchall()
 """
+import contextlib
 import csv
 import re
 import sqlite3
 import sys
 from pathlib import Path
+from typing import Iterator
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -24,12 +26,40 @@ SCHEMA = Path(__file__).resolve().parent / "schema.sql"
 VALID_TYPES = {"underground", "building", "open_space"}
 
 
-def get_conn() -> sqlite3.Connection:
-    """Połączenie z bazą; wiersze dostępne jak słowniki: row['name']."""
+@contextlib.contextmanager
+def get_conn() -> Iterator[sqlite3.Connection]:
+    """Połączenie z bazą (zamykane po wyjściu z bloku `with`); wiersze dostępne jak słowniki."""
+    DB_PATH.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(DB_PATH, timeout=10)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    return conn
+    try:
+        conn.execute("PRAGMA foreign_keys = ON")
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
+def db_fingerprint() -> str:
+    """Szybka sygnatura aktualnego stanu bazy (do odświeżania mapy w czasie rzeczywistym tylko po zmianie)."""
+    ensure_db()
+    with get_conn() as conn:
+        a = conn.execute("SELECT phase, threat, power_outage, updated_at FROM alert_state WHERE id = 1").fetchone()
+        h = conn.execute("SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(active), 0) FROM hazards").fetchone()
+        g = conn.execute(
+            "SELECT COUNT(*), COALESCE(MAX(id), 0), COALESCE(SUM(CASE WHEN status='assigned' THEN people ELSE 0 END), 0), "
+            "COALESCE(SUM(COALESCE(shelter_id, 0)), 0) FROM groups"
+        ).fetchone()
+        s = conn.execute(
+            "SELECT COALESCE(SUM(occupancy), 0), SUM(CASE WHEN status='open' THEN 1 ELSE 0 END) FROM shelters"
+        ).fetchone()
+        b = conn.execute("SELECT COUNT(*), COALESCE(MAX(id), 0) FROM broadcasts").fetchone()
+        r = conn.execute(
+            "SELECT COUNT(*), SUM(CASE WHEN ai_advice IS NOT NULL THEN 1 ELSE 0 END), "
+            "COALESCE(SUM(COALESCE(group_id, 0)), 0) FROM residents"
+        ).fetchone()
+        rt = conn.execute("SELECT COALESCE(SUM(online), 0) FROM routers").fetchone()
+    return "|".join(str(x) for row in (a, h, g, s, b, r, rt) for x in (tuple(row) if row else ()))
 
 
 def _int(value, default=0):
@@ -178,7 +208,7 @@ def nearest_router(conn: sqlite3.Connection, lat: float, lon: float, max_m: floa
 
 
 def load_residents(conn: sqlite3.Connection) -> int:
-    """Ładuje mieszkańców zarejestrowanych wcześniej: data/residents_*.csv (code, name, location, people, needs)."""
+    """Ładuje mieszkańców zarejestrowanych wcześniej: data/residents_*.csv."""
     from core.geo import geocode
     count = 0
     for path in sorted(DATA.glob("residents_*.csv")):
@@ -188,11 +218,16 @@ def load_residents(conn: sqlite3.Connection) -> int:
                     place = geocode(row["location"])
                 except ValueError:
                     continue
-                conn.execute("""INSERT INTO residents (code, name, location, lat, lon, people, needs, router_id)
-                                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                             (row["code"].upper(), row["name"], place["matched"], place["lat"], place["lon"],
-                              _int(row.get("people"), 1), row.get("needs") or None,
-                              nearest_router(conn, place["lat"], place["lon"])))
+                conn.execute(
+                    """INSERT INTO residents (code, name, location, lat, lon, people, needs,
+                                              age_info, floor, has_elevator, details, router_id)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (row["code"].upper(), row["name"], place["matched"], place["lat"], place["lon"],
+                     _int(row.get("people"), 1), row.get("needs") or None,
+                     row.get("age_info") or None, _int(row.get("floor"), 0),
+                     _int(row.get("has_elevator"), 0), row.get("details") or None,
+                     nearest_router(conn, place["lat"], place["lon"])),
+                )
                 count += 1
     return count
 
@@ -220,7 +255,14 @@ def init_db(reset: bool = True) -> dict:
 
 _MIGRATIONS = {  # kolumny dodane w nowszych wersjach – dopisywane do starej bazy
     "groups": {"router_id": "TEXT", "synced": "INTEGER NOT NULL DEFAULT 1"},
-    "residents": {"router_id": "TEXT"},
+    "residents": {
+        "router_id": "TEXT",
+        "age_info": "TEXT",
+        "floor": "INTEGER NOT NULL DEFAULT 0",
+        "has_elevator": "INTEGER NOT NULL DEFAULT 0",
+        "details": "TEXT",
+        "ai_advice": "TEXT",
+    },
 }
 _checked = False
 

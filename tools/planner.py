@@ -21,6 +21,11 @@ def in_chemical_influence(lat, lon, hazards) -> dict | None:
     return None
 
 
+def _free_places(s: dict) -> int:
+    """Wolne miejsca dostępne dla bieżącego routera (uwzględniając kwoty) lub ogółem."""
+    return s["available"] if "available" in s else s["capacity"] - s["occupancy"]
+
+
 def shelter_problems(s: dict, group: dict, threat: str | None, hazards: list[dict],
                      power_outage: bool, check_capacity: bool = True) -> list[str]:
     """Powody, dla których schron NIE nadaje się dla tej grupy (pusta lista = OK)."""
@@ -38,7 +43,7 @@ def shelter_problems(s: dict, group: dict, threat: str | None, hazards: list[dic
         if h["type"] != "chemical" and haversine_m(s["lat"], s["lon"], h["lat"], h["lon"]) <= h["radius_m"] + 100:
             problems.append(f"przy strefie zagrożenia: {h.get('location') or h['type']}")
     if check_capacity:
-        free = s["capacity"] - s["occupancy"]
+        free = _free_places(s)
         if s["status"] == "full" or free < group["people"]:
             problems.append(f"brak miejsca (wolne: {max(free, 0)})")
     if group.get("step_free"):
@@ -97,7 +102,7 @@ def plan_group(router, group: dict, shelters: list[dict], threat: str | None,
         if walk_s > budget_s:
             problems = problems + [f"za daleko: {walk_s / 60:.1f} min (limit {budget_s / 60:.0f} min)"]
         if problems:
-            free = s["capacity"] - s["occupancy"]
+            free = _free_places(s)
             only_capacity = all(p.startswith("brak miejsca") for p in problems)
             if strategy == "agent" and only_capacity and s["status"] != "full" and free >= 20:
                 partial.append((cost[node] / 60, walk_s, s, path, free))
